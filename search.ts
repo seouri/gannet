@@ -92,6 +92,9 @@ function dayRange(v: unknown): { start: string; end: string } | undefined {
   return { start: new Date(start).toISOString(), end: new Date(end - 1).toISOString() };
 }
 const lower = (s: string | undefined | null): string | null => (s == null ? null : s.toLowerCase());
+// A string parameter's value as R4 matches it, ignoring case and accents (José is found by jose): marks are dropped from Latin and
+// Greek letters only, where they are accents (Cyrillic й is a letter of its own; other scripts are left as written).
+const fold = (s: string): string => s.toLowerCase().replace(/[\p{Script=Latin}\p{Script=Greek}]\p{M}*/gu, (c) => c.normalize('NFD').replace(/\p{M}/gu, ''));
 // Medplum indexes and matches ContactPoint tokens (email, phone, telecom) case-insensitively; other tokens as written.
 const holds = (type: string, p: SearchParameter, dt: string): boolean =>
   !!getSearchParameterDetails(type, p).elementDefinitions?.some((e) => e.type?.some((t) => t.code === dt));
@@ -115,11 +118,11 @@ function convert(type: string, p: SearchParameter, v: TypedValue[]): Val[] {
     case 'string':
       for (const x of v) {
         for (const s of convertToSearchableStrings([x])) {
-          out.push([s, s.toLowerCase(), null, null]);
+          out.push([s, fold(s), null, null]);
           // Any word of a name or address, as Medplum's word-prefix search of them; a name also by the parts of a word
           // (Zed-Smith, O'Brien), as Medplum's (Postgres) word split; an address only by whole words, as Medplum.
           if (x.type !== 'HumanName' && x.type !== 'Address') continue;
-          const words = s.toLowerCase().split(/\s+/);
+          const words = fold(s).split(/\s+/);
           const parts = x.type === 'HumanName' ? words.flatMap((w) => w.split(/[^\p{L}\p{N}]+/u)) : [];
           for (const w of [...words.slice(1), ...parts]) if (w) out.push([WORD, w, null, null]);
         }
@@ -326,8 +329,10 @@ function valueSql(type: string, p: SearchParameter, op: string, v: string, i: st
     case 'token': case 'reference': {
       if (p.type === 'reference' && op !== Operator.IDENTIFIER) {
         if (v.includes('/')) return [`${i}.val = ?`, [v]];
-        if ((p.target?.length ?? 0) === 1) return [`${i}.val = ?`, [`${p.target![0]}/${v}`]];
-        return [`${i}.val like ? escape '\\'`, [`%/${likeEscape(v)}`]];
+        // A bare id: Type/<id>, or with several target types any reference ending in /<id> (case-sensitive: LIKE folds ASCII case;
+        // substr counts characters, as the spread does).
+        const [sql, args]: [string, Arg[]] = (p.target?.length ?? 0) === 1 ? [`${i}.val = ?`, [`${p.target![0]}/${v}`]] : [`substr(${i}.val, ?) = ?`, [-([...v].length + 1), `/${v}`]];
+        return canonical(type, p) ? [`(${i}.val = ? or ${sql})`, [v, ...args]] : [sql, args]; // a canonical (urn:uuid:..., urn:oid:...) also as written
       }
       // Substring of the distinct texts of this (type, code), then their rows by index.
       if (op === Operator.TEXT) return [`${i}.sys = ? and ${i}.val in (select x.val from idx_text x where x.type = ? and x.code = ? and x.val like ? escape '\\')`, [TEXT, type, p.code, `%${likeEscape(v.toLowerCase())}%`]];
@@ -355,7 +360,7 @@ function valueSql(type: string, p: SearchParameter, op: string, v: string, i: st
       return [`${i}.val = ? and ${i}.sys = ?`, [val, s]];
     }
     case 'string': {
-      const l = v.toLowerCase();
+      const l = fold(v);
       if (op === Operator.EXACT) return [`${i}.val = ? and ${i}.sys = ?`, [l, v]];
       if (op === Operator.CONTAINS) return [`${i}.val like ? escape '\\'`, [`%${likeEscape(l)}%`]];
       return [`${i}.val >= ? and ${i}.val < ?`, [l, `${l}\u{10FFFF}`]]; // starts-with as an index range (UTF-8 order: U+10FFFF sorts last)

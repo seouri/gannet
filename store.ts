@@ -93,7 +93,8 @@ export class Store {
     }
     // Index rows come from @medplum/core's FHIRPath and @medplum/definitions' search parameters: after either package changes
     // (or when the file does not say which wrote it), every resource is indexed again, in one transaction.
-    const deps = `@medplum/core ${MEDPLUM_VERSION}, @medplum/definitions ${DEFINITIONS_VERSION}`;
+    // `rows`: this store's own index rows; bumped when writeIndex writes other values (2: strings folded for accents).
+    const deps = `@medplum/core ${MEDPLUM_VERSION}, @medplum/definitions ${DEFINITIONS_VERSION}, rows 2`;
     if ((this.prep("select value from meta where key = 'index'").get() as { value: string } | undefined)?.value !== deps) {
       try {
         this.transaction(() => {

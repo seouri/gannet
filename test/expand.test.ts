@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CodeSystem, ValueSet } from '@medplum/fhirtypes';
 import { Store, StoreError } from '../store.ts';
-import { collationKey, expandValueSet, inValueSet, strictWordSimilarity, subsumedCodes, validateCodeVs } from '../expand.ts';
+import { collationKey, expand as expandOp, expandValueSet, inValueSet, strictWordSimilarity, subsumedCodes, validateCodeVs } from '../expand.ts';
 import { findTerminology, params } from '../terminology.ts';
 
 const err = (f: () => unknown): StoreError => { try { f(); } catch (e) { return e as StoreError; } throw new Error('did not throw'); };
@@ -93,11 +93,13 @@ describe('$expand (no built-ins)', () => {
   });
 
   it('a regex filter with a nested quantifier or over 256 characters is 400 (catastrophic backtracking)', () => {
-    for (const value of ['(a+)+b', '(x*)*', 'a'.repeat(257), '(a+[)]?)+b', '([)(]a*)*']) { // a ) or ( in a class hides no group
+    for (const value of ['(a+)+b', '(x*)*', '(a?a?)+c', '(?:\\w?\\w?)+c', '((a?)a?)+c', '((?:a?)a?)+c', '(a{0,2})+c', 'a*a*a*a*', 'a?a?a?a?aaaa', '(a*)(a*)(a*)(a*)', 'a{0,30}a{0,30}a{0,30}a{0,30}', 'a'.repeat(257), '(a+[)]?)+b', '([)(]a*)*']) { // a ) or ( in a class hides no group
       const e = err(() => expand(include({ filter: [{ property: 'kind', op: 'regex', value }] })));
       expect([e.status, e.message]).toEqual([400, `Invalid regex in ValueSet filter: ${value}`]);
     }
-    expect(codes(expand(include({ filter: [{ property: 'code', op: 'regex', value: '(B1?)+' }] })))).toEqual(['B', 'B1']);
+    expect(codes(expand(include({ filter: [{ property: 'code', op: 'regex', value: 'B(?:1)?' }] })))).toEqual(['B', 'B1']); // (?: is no quantifier
+    expect(codes(expand(include({ filter: [{ property: 'code', op: 'regex', value: '(B1+)?' }] })))).toEqual(['B1']); // a group under ? runs once
+    expect(codes(expand(include({ filter: [{ property: 'code', op: 'regex', value: 'B?1*?[0-9]{0,2}' }] })))).toEqual(['B', 'B1']); // 3 that vary; {n} and lazy marks are free
   });
 
   it('a count over 1000 fetches at most 1001 rows and expands as count 1000', () => {
@@ -126,6 +128,27 @@ describe('$expand (no built-ins)', () => {
       () => validateCodeVs(store, params([{ name: 'url', valueUri: a.url }, { name: 'coding', valueCoding: { system: 'http://example.com/cs', code: 'A' } }]))]) {
       const e = err(f);
       expect([e.status, e.message]).toEqual([400, 'Recursive ValueSet definition: http://example.com/vs-a']);
+    }
+  });
+
+  it('a ValueSet included twice at each level (no cycle, work doubling per level) is 400 past 200 nested ValueSets', () => {
+    const url = (i: number) => `http://example.com/vs-${i}`;
+    for (let i = 0; i < 10; i++) store.create(vs({ url: url(i), compose: { include: [{ valueSet: [url(i + 1), url(i + 1)] }] } }));
+    store.create(vs({ url: url(10), compose: { include: [{ system: 'http://example.com/cs', concept: [{ code: 'A' }] }] } }));
+    const v0 = findTerminology<ValueSet>(store, 'ValueSet', url(0));
+    for (const f of [() => expand(v0), () => inValueSet(store, url(0)),
+      () => validateCodeVs(store, params([{ name: 'url', valueUri: url(0) }, { name: 'coding', valueCoding: { system: 'http://example.com/cs', code: 'B' } }]))]) { // B: in the CodeSystem, in no leaf
+      const e = err(f);
+      expect([e.status, e.message]).toEqual([400, `ValueSet ${url(0)} includes more than 200 nested ValueSets`]);
+    }
+    expect([...new Set(codes(expand(findTerminology<ValueSet>(store, 'ValueSet', url(5)))))]).toEqual(['A']); // 62 visits: under the cap
+  });
+
+  it('a negative count or offset is 400', () => {
+    store.create(include());
+    for (const name of ['count', 'offset']) {
+      const e = err(() => expandOp(store, params([{ name: 'url', valueString: 'http://example.com/vs' }, { name, valueString: '-1' }], undefined, true)));
+      expect([e.status, e.message]).toEqual([400, '$expand: count and offset must not be negative']);
     }
   });
 

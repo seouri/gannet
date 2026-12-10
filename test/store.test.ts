@@ -196,7 +196,7 @@ describe('Store index format', () => {
       const s = new Store(file, { terminology: [] });
       const id = s.create({ resourceType: 'Patient', name: [{ family: 'Smith' }] }).resource.id!;
       const deps = (s.db.prepare("select value from meta where key = 'index'").get() as { value: string }).value;
-      expect(deps).toMatch(/^@medplum\/core \S+, @medplum\/definitions \S+$/);
+      expect(deps).toMatch(/^@medplum\/core \S+, @medplum\/definitions \S+, rows \d+$/);
       s.close();
       // A package upgrade changed a search parameter: rows written before it lack its index rows.
       for (const marker of ["update meta set value = 'old' where key = 'index'", "delete from meta where key = 'index'"]) {

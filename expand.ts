@@ -117,17 +117,43 @@ function functions(db: DatabaseSync): void {
 // shortcut: JavaScript's regex dialect stands in for Postgres's POSIX one (they agree on classes, ranges and {n}); upgrade if a
 // built-in or user pattern needs a POSIX-only construct.
 // shortcut: against catastrophic backtracking on the synchronous server, a pattern over 256 characters or with a quantified
-// group that holds a quantifier (`(a+)+`) is 400; overlapping alternation (`(a|aa)+`) and nested groups (`((a+))+`) still pass.
-// Upgrade to a linear-time engine if user patterns need those shapes.
-const MAX_PATTERN = 256;
+// group that holds a quantifier at any depth (`(a+)+`, `(a?a?)+`, `((a?)a?)+`) is 400 (a group under `?` runs at most once: `(a+)?`
+// passes), and so is one with more than MAX_VARIABLE quantifiers that vary (+ * ? {n,}): `a*a*a*a*` backtracks in about n^k for
+// k of them, so the worst left is cubic in the value's length. Overlapping alternation (`(a|aa)+`) still passes. Upgrade to a
+// linear-time engine if user patterns need those shapes.
+const MAX_PATTERN = 256, MAX_VARIABLE = 3;
 const CLASS = /\\.|\[(?:\\.|[^\]\\])*\]/g; // an escape, or a character class (one atom: a ( or ) inside it is no group)
-const NESTED_QUANTIFIER = /\((?:[^()\\]|\\.)*(?:[+*]|\{\d)(?:[^()\\]|\\.)*\)(?:[+*]|\{\d)/;
+const GROUP_OPEN = /\(\?(?:<?[=!]|<[^>]*>|:)/g; // (?: (?= (?! (?<= (?<! (?<name>: a plain ( for the check, so their ? is no quantifier
+// Whether p backtracks badly: a group repeated by +, * or {n} that holds a quantifier (+ * ? {n}) at any depth, or more than
+// MAX_VARIABLE quantifiers that vary (+ * ?, {n,} and {n,m}; a ? after one is its lazy mark). p has classes as x and plain group openings.
+function backtracks(p: string): boolean {
+  const repeats = (j: number) => p[j] === '+' || p[j] === '*' || (p[j] === '{' && /\d/.test(p[j + 1] ?? ''));
+  const open: boolean[] = []; // per open group: holds a quantifier
+  let variable = 0;
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '\\') { i++; continue; }
+    if (p[i] === '(') { open.push(false); continue; }
+    if (p[i] === ')') {
+      if (!open.pop()) continue;
+      if (repeats(i + 1)) return true;
+      if (open.length) open[open.length - 1] = true;
+      continue;
+    }
+    const q = /^\{\d+(,\d*)?\}/.exec(p.slice(i))?.[0]; // {n}, {n,}, {n,m}
+    if (!repeats(i) && p[i] !== '?') continue;
+    if (p[i] === '?' && /[+*?}]/.test(p[i - 1] ?? '')) continue; // lazy mark
+    if (open.length) open[open.length - 1] = true;
+    if ((!q || q.includes(',')) && ++variable > MAX_VARIABLE) return true;
+    if (q) i += q.length - 1;
+  }
+  return false;
+}
 const patterns = new Map<string, RegExp>();
 function regex(pattern: string): RegExp {
   let r = patterns.get(pattern);
   if (!r) {
     try {
-      if (pattern.length > MAX_PATTERN || NESTED_QUANTIFIER.test(pattern.replace(CLASS, (m) => (m[0] === '[' ? 'x' : m)))) throw new Error();
+      if (pattern.length > MAX_PATTERN || backtracks(pattern.replace(CLASS, (m) => (m[0] === '[' ? 'x' : m)).replace(GROUP_OPEN, '('))) throw new Error();
       new RegExp(pattern, 'u');
       r = new RegExp(`^(?:${pattern})$`, 'u');
     } catch { throw bad(`Invalid regex in ValueSet filter: ${pattern}`); }
@@ -150,8 +176,14 @@ function target(store: Store, url: string, cache: Map<string, Target>): Target {
 const propertyId = (store: Store, rid: number, code?: string): number | undefined =>
   code === undefined ? undefined : (prep(store.db)('select id from codesystem_property where system = ? and code = ?').get(rid, code) as { id: number } | undefined)?.id;
 
-// A ValueSet an include names, unless it is one being expanded already (a cycle).
-function nested(store: Store, url: string, seen: string[]): { vs: ValueSet; seen: string[] } {
+// A ValueSet an include names, unless it is one being expanded already (a cycle), or the operation (its cache) has already
+// visited MAX_NESTED nested ValueSets: one included twice at each level doubles the work per level.
+const MAX_NESTED = 200;
+const visits = new WeakMap<Map<string, Target>, number>();
+function nested(store: Store, url: string, seen: string[], cache: Map<string, Target>): { vs: ValueSet; seen: string[] } {
+  const n = (visits.get(cache) ?? 0) + 1;
+  if (n > MAX_NESTED) throw bad(`ValueSet ${seen[0]} includes more than ${MAX_NESTED} nested ValueSets`);
+  visits.set(cache, n);
   const vs = findTerminology<ValueSet>(store, 'ValueSet', url);
   if (seen.includes(vs.url!)) throw bad(`Recursive ValueSet definition: ${seen[0]}`);
   return { vs, seen: [...seen, vs.url!] };
@@ -234,7 +266,7 @@ function concepts(store: Store, t: Target, strict: boolean): Target {
 }
 
 function includeMembers(store: Store, inc: ValueSetComposeInclude, seen: string[], cache: Map<string, Target>, strict = false): Sql {
-  if (inc.valueSet) return union(inc.valueSet.map((url) => { const n = nested(store, url, seen); return members(store, n.vs, n.seen, cache, strict); }));
+  if (inc.valueSet) return union(inc.valueSet.map((url) => { const n = nested(store, url, seen, cache); return members(store, n.vs, n.seen, cache, strict); }));
   if (!inc.system) throw bad('Missing system URL for ValueSet include');
   if (inc.concept) return values(inc.concept.map((c) => [inc.system!, c.code]));
   const rows = filterRows(store, concepts(store, target(store, inc.system, cache), strict), inc.filter ?? []);
@@ -385,7 +417,7 @@ function compute(store: Store, vs: ValueSet, o: ExpandOptions, seen: string[], c
   for (const inc of vs.compose.include) {
     if (inc.valueSet) {
       for (const url of inc.valueSet) {
-        const n = nested(store, url, seen);
+        const n = nested(store, url, seen, cache);
         expansion.push(...compute(store, n.vs, { ...o, count: max - expansion.length }, n.seen, cache)
           .filter((c) => !isExcluded(store, ex, c.system!, c.code!)));
         if (expansion.length >= max) break;
@@ -455,6 +487,7 @@ export function expand(store: Store, p: Params): ValueSet {
     excludeNotForUI: typed(p, 'excludeNotForUI', 'boolean') as boolean | undefined, includeDesignations: typed(p, 'includeDesignations', 'boolean') as boolean | undefined,
     displayLanguage: p.get('displayLanguage'),
   };
+  if ((o.count ?? 0) < 0 || (o.offset ?? 0) < 0) throw bad('$expand: count and offset must not be negative');
   let vs = complex(p, 'valueSet', 'resource', 'ValueSet') as ValueSet | undefined;
   if (!vs && p.id) vs = readValueSet(store, p.id);
   if (!vs) {
@@ -473,7 +506,7 @@ export function expand(store: Store, p: Params): ValueSet {
 function includedCode(store: Store, inc: ValueSetComposeInclude, codings: Coding[], seen: string[], cache: Map<string, Target>): Coding | undefined {
   if (inc.valueSet) {
     for (const url of inc.valueSet) {
-      const n = nested(store, url, seen), found = foundIn(store, n.vs, codings, n.seen, cache);
+      const n = nested(store, url, seen, cache), found = foundIn(store, n.vs, codings, n.seen, cache);
       if (found) return found;
     }
     return undefined;

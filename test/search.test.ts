@@ -81,6 +81,25 @@ describe.each(PLANS)('Store search (%s plan)', (_plan, tuning) => {
     expect(ids('Patient', 'name:exact=doe')).toEqual([]);
   });
 
+  it('string search ignores accents (R4), both ways; :exact does not', () => {
+    add({ resourceType: 'Patient', id: 'p1', name: [{ family: 'José', given: ['Zoë'] }] });
+    add({ resourceType: 'Patient', id: 'p2', name: [{ family: 'Jose' }] });
+    add({ resourceType: 'Patient', id: 'p3', name: [{ family: '김철수' }] });
+    expect(ids('Patient', 'name=jose')).toEqual(['p1', 'p2']);
+    expect(ids('Patient', 'name=JOSÉ')).toEqual(['p1', 'p2']);
+    expect(ids('Patient', 'given=zoe')).toEqual(['p1']);
+    expect(ids('Patient', 'name:contains=os')).toEqual(['p1', 'p2']);
+    expect(ids('Patient', 'family:exact=José')).toEqual(['p1']);
+    expect(ids('Patient', 'family:exact=Jose')).toEqual(['p2']);
+    expect(ids('Patient', 'name=김')).toEqual(['p3']);
+    expect(ids('Patient', 'name=기')).toEqual([]); // Hangul stays whole syllables, not their jamo
+    add({ resourceType: 'Patient', id: 'p4', name: [{ family: 'Сергей' }] });
+    add({ resourceType: 'Patient', id: 'p5', name: [{ family: 'Αθήνα' }] });
+    expect(ids('Patient', 'family=сергеи')).toEqual([]); // Cyrillic й is a letter, not и with an accent
+    expect(ids('Patient', 'family=сергей')).toEqual(['p4']);
+    expect(ids('Patient', 'family=αθηνα')).toEqual(['p5']);
+  });
+
   it('a prefix range reaches characters above U+FFFF (UTF-8 order): string starts-with and uri :below', () => {
     add({ resourceType: 'Patient', id: 'p1', name: [{ family: 'Ab\u{20000}c' }] });
     add({ resourceType: 'Patient', id: 'p2', name: [{ family: 'Ab\u{1F600}\u{1F600}' }] }); // also indexed as the word 'ab'
@@ -129,6 +148,19 @@ describe.each(PLANS)('Store search (%s plan)', (_plan, tuning) => {
     obs('r3', { subject: { reference: 'Group/x' } });
     expect(ids('Observation', 'subject=Patient/x')).toEqual(['r1']);
     expect(ids('Observation', 'patient=x')).toEqual(['r1']); // one target type
+    expect(ids('Observation', 'subject=x')).toEqual(['r1', 'r3']); // several target types: any type with that id
+    expect(ids('Observation', 'subject=X')).toEqual([]); // ids are case-sensitive
+    expect(ids('Observation', 'subject=_')).toEqual([]); // no LIKE wildcard
+  });
+
+  it('a canonical without a / (urn:uuid, urn:oid) matches as written', () => {
+    const urn = 'urn:uuid:1b4e28ba-2fa1-11d2-883f-0016d3cca427';
+    add({ resourceType: 'QuestionnaireResponse', id: 'q1', status: 'completed', questionnaire: urn });
+    add({ resourceType: 'QuestionnaireResponse', id: 'q2', status: 'completed', questionnaire: 'http://example.com/Questionnaire/q' });
+    expect(ids('QuestionnaireResponse', `questionnaire=${urn}`)).toEqual(['q1']);
+    expect(ids('QuestionnaireResponse', 'questionnaire=http://example.com/Questionnaire/q')).toEqual(['q2']);
+    add({ resourceType: 'QuestionnaireResponse', id: 'q3', status: 'completed', questionnaire: 'Questionnaire/qq' });
+    expect(ids('QuestionnaireResponse', 'questionnaire=qq')).toEqual(['q3']); // a bare id still finds a relative canonical
   });
 
   it(':missing=true/false', () => {

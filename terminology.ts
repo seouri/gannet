@@ -46,7 +46,10 @@ export const prep = (db: DatabaseSync) => (sql: string): StatementSync => {
   let m = cache.get(db);
   if (!m) cache.set(db, (m = new Map()));
   let st = m.get(sql);
-  if (!st) m.set(sql, (st = db.prepare(sql)));
+  if (!st) {
+    if (m.size >= 500) m.clear(); // as Store.prep: expansion SQL varies with the ValueSet
+    m.set(sql, (st = db.prepare(sql)));
+  }
   return st;
 };
 
