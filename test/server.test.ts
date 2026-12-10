@@ -289,7 +289,7 @@ describe('store server', () => {
       expect((await c.readResource('Observation', id)).meta?.versionId).toBe(versions[0]);
     }
     expect(await c.searchResources('Observation', { code: 'x', _count: '1000' })).toHaveLength(600);
-  });
+  }, 30_000); // 1,800 requests: about 5 s on a CI runner
 });
 
 describe('store server: Medplum-compatible routes', () => {
