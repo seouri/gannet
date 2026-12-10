@@ -25,7 +25,7 @@
     }
   },
   "bin": {
-    "gannet": "./dist/serve.js"
+    "gannet": "dist/serve.js"
   },
   "files": [
     "dist",
