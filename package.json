@@ -1,0 +1,52 @@
+{
+  "name": "gannet",
+  "version": "0.1.0",
+  "description": "Lightweight HL7 FHIR R4 server and record store on SQLite",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/seouri/gannet.git"
+  },
+  "keywords": [
+    "fhir",
+    "hl7",
+    "sqlite",
+    "fhir-server",
+    "healthcare"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "gannet": "./dist/serve.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@medplum/core": "5.2.14",
+    "@medplum/definitions": "5.2.14",
+    "graphql": "17.0.2",
+    "@medplum/fhirtypes": "5.2.14"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

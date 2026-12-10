@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // The store's own entry: `node serve.ts --file <db> --token-file <path> [--host 127.0.0.1] [--port 8120] [--max-binary-bytes N] [--types A,B]`.
 // runStore is also what an embedding app calls with its own options.
 import { parseArgs } from 'node:util';

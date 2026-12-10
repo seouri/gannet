@@ -1,19 +1,27 @@
 # Gannet: a FHIR store on SQLite
 
-A FHIR R4 record store in one SQLite file (`node:sqlite`, WAL), with binaries as files beside it. Resources stay FHIR JSON; each one is indexed by evaluating its type's official SearchParameters (FHIRPath, via `@medplum/core`), and FHIR search is SQL over that index. One process owns the file and serves it over local HTTP in Medplum's REST shape, so a `MedplumClient` in another process reads and writes it. Used by GA.
+A FHIR R4 record store in one SQLite file (`node:sqlite`, WAL), with binaries as files beside it. Resources stay FHIR JSON; each one is indexed by evaluating its type's official SearchParameters (FHIRPath, via `@medplum/core`), and FHIR search is SQL over that index. One process owns the file and serves it over local HTTP in Medplum's REST shape, so a `MedplumClient` in another process reads and writes it. Built for [GA](https://github.com/seouri/ga-server), a personal health record, and used there as its record store.
 
-This directory is the whole store, code and tests (`test/`): its files import only Node built-ins, the packages below and each other. `test/boundary.test.ts` enforces that, so the directory can become its own repository as is (see [Tests](#tests)).
+```sh
+npm install gannet
+```
+
+```js
+import { serveStore, storeToken } from 'gannet';
+```
+
+The store's files import only Node built-ins, the packages below and each other; `test/boundary.test.ts` enforces that.
 
 ## Requirements
 
-- Node >= 26 (`node:sqlite`; TypeScript runs as-is through Node's type stripping, no build step).
+- Node >= 26 (`node:sqlite`). The source is TypeScript, which Node runs as-is in a checkout; the package ships the JavaScript and type declarations `npm run build` (tsc) makes, since Node does not run TypeScript from `node_modules`.
 - `@medplum/core` 5.2.14, `@medplum/definitions` 5.2.14, `@medplum/fhirtypes` 5.2.14 (types only), `graphql` 17.0.2 (`$graphql`, Medplum's version). Tests: `vitest` 5.1.0.
 - No other dependencies, no native modules.
 
 ## Running it
 
 ```sh
-node serve.ts --file <path/to/store.db> --token-file <path/to/token> [--host 127.0.0.1] [--port 8120] [--max-binary-bytes 2147483648] [--types Patient,Observation,...]
+npx gannet --file <path/to/store.db> --token-file <path/to/token> [--host 127.0.0.1] [--port 8120] [--max-binary-bytes 2147483648] [--types Patient,Observation,...]
 ```
 
 | Option | Default | Meaning |
@@ -28,6 +36,8 @@ node serve.ts --file <path/to/store.db> --token-file <path/to/token> [--host 127
 No environment variables are read. SIGTERM and SIGINT close the server and the database. A second server on the same port fails before it touches the token file or the database; only one process may open a file.
 
 ## API
+
+Everything below is exported from the package root (`import { ... } from 'gannet'`).
 
 From `server.ts`:
 
@@ -74,7 +84,7 @@ Search: the common FHIR search features (all parameter types, prefixes, the modi
 
 - Every stored CodeSystem with `content` `complete`, `example` or `fragment` has its concepts indexed on write (tables `coding`, `coding_property`, `codesystem_property`, as Medplum's): one row per code, a synonym row per designation, a `parent` property row per nested concept; an update replaces them, a delete removes them. A concept property the CodeSystem does not declare is 400 `Unknown property: <code>` (Medplum's text).
 - Built-in terminology: a store whose types include `CodeSystem` or `ValueSet` seeds Medplum's terminology bundles (1108 CodeSystems, 1346 ValueSets; a later entry with the same url replaces an earlier one, as Medplum) once, on open, in one transaction (about 4 s and 24 MB of file). The `meta` table's `terminology` row holds the `@medplum/definitions` version seeded; another version reseeds. Built-ins have stable ids (from type, url and version), show in search and read, have no history rows (Medplum keeps one per built-in; the store does not double the seed's size, so `_history` of a built-in is empty), and any write to them is 403 `Forbidden`, as Medplum answers for its R4 project.
-- Memory: seeding adds about 62-69 MiB to the peak RSS (108-114 MiB worst seen) over reopening a seeded file; an all-types store's floor is already about 292 MiB, so the 220 MiB budget applies only to a type set without CodeSystem and ValueSet, which never seeds. `src/store/test/terminology-memory.test.ts` asserts the increment is at most 128 MiB; numbers and method in `docs/superpowers/spikes/2026-11-11-store-terminology-memory.md` of the host repository.
+- Memory: seeding adds about 62-69 MiB to the peak RSS (108-114 MiB worst seen) over reopening a seeded file; an all-types store's floor is already about 292 MiB, so the 220 MiB budget applies only to a type set without CodeSystem and ValueSet, which never seeds. `test/terminology-memory.test.ts` asserts the increment is at most 128 MiB; numbers and method in [GA's terminology memory spike](https://github.com/seouri/ga-server/blob/main/docs/superpowers/spikes/2026-11-11-store-terminology-memory.md).
 - Operations: `CodeSystem/$lookup`, `CodeSystem/$validate-code` and `CodeSystem/$subsumes` (GET or POST, type or instance level; the CodeSystem is chosen as `findTerminology` orders them), and Medplum's `CodeSystem/$import` (POST: concepts, properties and designations into a stored CodeSystem by id or `system`; into a built-in is 403 `Forbidden`). An update of a CodeSystem whose `content` is not indexed keeps its imported concepts, as Medplum.
 - `ValueSet/$expand` (GET or POST; by `url`, inline `valueSet`, or instance level) and `ValueSet/$validate-code` (type or instance level), ported from Medplum: includes of whole CodeSystems, enumerated concepts, filters `is-a`, `descendent-of`, `is-not-a`, `=`, `in`, `exists`, `regex`, nested ValueSets and stored expansions; Medplum's text filter (code prefix, every word in the accent-folded display, under 3 characters the exact code only), its order (exact code, then pg_trgm `strict_word_similarity` of the display, then the code in Medplum's collation), its paging (`count`, default 10 with a filter; `offset` per include; at most 1000 codes, so a larger `count` fetches no more than 1001 rows per include; `total` counts the codes fetched, as Medplum), `displayLanguage`, `includeDesignations` and `excludeNotForUI`. Each include is one SQL query with its limit and offset. An expansion without a text filter lists codes in CodeSystem order, a hierarchy breadth-first (see Deliberate differences).
 - ConceptMap (`conceptmap.ts`): every stored ConceptMap's `group[].element[].target[]` is indexed on write (table `concept_mapping`, as Medplum's `ConceptMapping`, a mapping's `dependsOn`, `product` and `property` entries in its `attributes` column; an element without a code is skipped). `ConceptMap/$translate` (GET or POST, type or instance level; the map by id, `url`, or `source`, the newest version; `system`+`code`, `coding` or `codeableConcept`; `targetsystem`; a group's `unmapped` `provided`, `fixed` or `other-map`) and Medplum's `ConceptMap/$import` (POST: mappings into a stored ConceptMap by id or `url`, in one transaction; the answer is the ConceptMap), ported from Medplum. Exported: `indexConceptMap(db, rid, cm)`, `translate(store, p)`, `importConceptMap(store, p)`.
@@ -133,46 +143,22 @@ Search: the common FHIR search features (all parameter types, prefixes, the modi
 
 ## Not supported
 
-Full FHIR spec support is done: Medplum parity (the host repository's `docs/superpowers/spikes/2026-11-12-stage1-result.md`) and AEGIS Touchstone FHIR4-0-1-Basic, JSON (`docs/superpowers/spikes/2026-11-13-touchstone-run-3.md`). These stay out by decision; each answers with an error (400, or 404/405 for an unknown route) and an OperationOutcome naming it:
+Full FHIR spec support is done: Medplum parity ([GA's stage 1 result](https://github.com/seouri/ga-server/blob/main/docs/superpowers/spikes/2026-11-12-stage1-result.md)) and AEGIS Touchstone FHIR4-0-1-Basic, JSON ([run 3](https://github.com/seouri/ga-server/blob/main/docs/superpowers/spikes/2026-11-13-touchstone-run-3.md)). These stay out by decision; each answers with an error (400, or 404/405 for an unknown route) and an OperationOutcome naming it:
 
-- `_text`, `_content`, `_contained`, special search parameters, `_include=*` (Medplum 5.2.14 refuses it too), `_filter` operators `ew` and `po` (Medplum's parser refuses both: `Invalid operator: ew`), Binary as FHIR JSON and its history, date search values below day precision (`2024`, `2024-05`) and comma lists of dates (400, as Medplum without its `range-search` project feature), and every other operation besides `$validate` and `Patient/$everything` (`$export`, `$graph`, `$match`, `Appointment/$book`, ... : the host repository's parity inventory of Medplum's tests lists them).
+- `_text`, `_content`, `_contained`, special search parameters, `_include=*` (Medplum 5.2.14 refuses it too), `_filter` operators `ew` and `po` (Medplum's parser refuses both: `Invalid operator: ew`), Binary as FHIR JSON and its history, date search values below day precision (`2024`, `2024-05`) and comma lists of dates (400, as Medplum without its `range-search` project feature), and every other operation besides `$validate` and `Patient/$everything` (`$export`, `$graph`, `$match`, `Appointment/$book`, ... : [GA's parity inventory](https://github.com/seouri/ga-server/blob/main/tests/integration/parity/INVENTORY.md) of Medplum's tests lists them).
 - FHIR R4 only (the definitions ship R4); one patient-compartment definition (Patient).
 
 Supported but slow on large results: `_sort` by a parameter that is not a date, `_id` or `_lastUpdated` aggregates index rows per candidate instead of walking a sort index.
 
 ## Tests
 
-`test/*.test.ts` (vitest) test the store alone, against temp files, from this directory: in a host repository add `<this dir>/test/**/*.test.ts` to vitest's include.
+`test/*.test.ts` (vitest) test the store alone, against temp files:
 
-As its own repository, with history: `git subtree split --prefix=src/store -b fhir-store` in the host repository, then clone that branch. Add:
-
-`package.json`
-```json
-{
-  "name": "gannet",
-  "private": true,
-  "type": "module",
-  "engines": { "node": ">=26" },
-  "scripts": { "start": "node serve.ts", "test": "vitest run", "typecheck": "tsc --noEmit" },
-  "dependencies": { "@medplum/core": "5.2.14", "@medplum/definitions": "5.2.14", "@medplum/fhirtypes": "5.2.14", "graphql": "17.0.2" },
-  "devDependencies": { "@types/node": "26.6.6", "typescript": "7.0.2", "vitest": "5.1.0" }
-}
+```sh
+npm install && npm run typecheck && npm test
 ```
 
-`tsconfig.json` (type checking only: Node runs the `.ts` files directly)
-```json
-{
-  "compilerOptions": {
-    "target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
-    "strict": true, "noEmit": true, "skipLibCheck": true,
-    "allowImportingTsExtensions": true, "rewriteRelativeImportExtensions": true,
-    "types": ["node"]
-  },
-  "exclude": ["node_modules"]
-}
-```
-
-Then `npm install && npm run typecheck && npm test`.
+`npm run build` writes `dist/` (also run on install from git and before `npm publish`).
 
 ## License
 
