@@ -17,6 +17,7 @@ import { type Row, Store, StoreError, multipleMatches } from './store.ts';
 import { importConceptMap, translate } from './conceptmap.ts';
 import { expand, validateCodeVs } from './expand.ts';
 import { type Fhir, graphqlHandler } from './graphql.ts';
+import { regexCall } from './graphql-types.ts';
 import { type Params, codeSystemImport, lookup, params, subsumes, validateCodeCs } from './terminology.ts';
 
 // Binaries stream to disk, so their limit (serveStore's maxBinaryBytes) can be gigabytes; JSON bodies are read whole.
@@ -421,6 +422,7 @@ function patch(store: Store, type: string, id: string, r: Req): Resource {
   if (!fhirpath && !Array.isArray(ops)) throw new HttpError(400, 'Invalid patch body'); // Medplum's text: a JSON Patch or a FHIRPath Patch (Parameters)
   // A urn reference the patch brings in names no stored record (outside a transaction, or one no entry defines). Only the
   // operations are checked: references already stored are not this request's.
+  if (fhirpath && regexCall(JSON.stringify(ops))) throw new HttpError(400, 'FHIRPath Patch: matches() and replaceMatches() are not supported');
   if (fhirpath) danglingUrn(ops);
   else for (const op of ops as { path?: string; value?: unknown }[]) {
     if (typeof op?.value === 'string' && /(^|\/)reference$/.test(op.path ?? '') && URN.test(op.value)) throw new HttpError(400, `Reference ${op.value} matches no entry's fullUrl`);

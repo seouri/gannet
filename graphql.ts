@@ -69,11 +69,20 @@ export function graphqlHandler(body: unknown, fhir: Fhir, opts: { introspection:
   if (introspection && !opts.introspection) {
     return answer(403, forbidden);
   }
+  // Each __schema or __type copy serializes the whole schema (gigabytes for a few dozen aliases): one per request.
+  if ((query.match(/__schema|__type(?!name)/g)?.length ?? 0) > 1) {
+    return answer(400, badRequest('At most one __schema or __type field per request'));
+  }
 
   // shortcut: no introspection result cache; add one if introspection traffic matters
   const contextValue: GraphQLContext = { fhir, resources: new Map() };
   const result = executeSync({ schema, document, contextValue, operationName, variableValues: variables });
-  return answer(200, result);
+  try {
+    return answer(200, result);
+  } catch (err) {
+    if (err instanceof RangeError) return answer(400, badRequest('GraphQL result too large')); // past V8's string limit
+    throw err;
+  }
 }
 
 const introspectionRegex = /query IntrospectionQuery|__schema|__type(?!name)/;
@@ -391,10 +400,10 @@ class MaxDepthVisitor {
         const cachedDepth = this.fragmentDepths[fragmentName];
 
         if (cachedDepth) {
-          current = cachedDepth;
+          current = { ...cachedDepth }; // a copy: the field above adds 1 to it
         } else if (fragment) {
           current = this.getDepth(...fragment.selectionSet.selections);
-          this.fragmentDepths[fragmentName] = current;
+          this.fragmentDepths[fragmentName] = { ...current };
         }
       } else if (node.kind === Kind.INLINE_FRAGMENT) {
         current = this.getDepth(...node.selectionSet.selections);
@@ -466,7 +475,9 @@ class QueryCostVisitor {
         }
 
         // shortcut: mutation fields cost 0 (as Medplum), so thousands of aliased creates pass the cost rule; cost them if write traffic matters
-        cost += baseCost + branchingFactor * this.calculateCost(...node.selectionSet.selections);
+        // A search's rows cost at least 1 each (Medplum's formula prices leaf rows at 0, so 1000 searches of 1000 rows passed).
+        const childCost = this.calculateCost(...node.selectionSet.selections);
+        cost += baseCost + branchingFactor * (isSearchField(node) ? Math.max(1, childCost) : childCost);
       } else if (node.kind === Kind.FRAGMENT_SPREAD) {
         const fragmentName = node.name.value;
         const fragment = this.context.getFragment(fragmentName);

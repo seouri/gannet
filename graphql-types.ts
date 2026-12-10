@@ -59,8 +59,14 @@ export interface GraphQLContext {
   resources: Map<string, Resource | Error>; // replaces Medplum's DataLoader: Type/id read once per query, a failed read too
 }
 
+// shortcut: FHIRPath from a request (a GraphQL fhirpath argument, a FHIRPath Patch) may not call matches() or replaceMatches():
+// @medplum/core compiles their pattern unchecked, and one catastrophic pattern (`(a+)+$`) blocks the synchronous server for
+// seconds. Check the pattern as expand.ts's regex filter does if clients need them.
+export const regexCall = (expr: string): boolean => /\b(?:matches|replaceMatches)\s*\(/.test(expr);
+
 // Reads Type/id once per query (Medplum's DataLoader): a failed read is kept and thrown again, as DataLoader keeps a rejection.
 export function readCached(ctx: GraphQLContext, resourceType: string, id: string): Resource {
+  if (!validationRegexes.id.test(id)) throw new OperationOutcomeError(notFound); // _history or $expand would reach another route
   const key = `${resourceType}/${id}`;
   let result = ctx.resources.get(key);
   if (!result) {
@@ -606,6 +612,8 @@ function resolveField(source: any, args: any, _ctx: GraphQLContext, info: GraphQ
   }
 
   const { _offset, _count, fhirpath, ...rest } = args;
+  if ((_offset ?? 0) < 0 || (_count ?? 0) < 0) throw new OperationOutcomeError(badRequest('_offset and _count must not be negative'));
+  if (typeof fhirpath === 'string' && regexCall(fhirpath)) throw new OperationOutcomeError(badRequest('fhirpath: matches() and replaceMatches() are not supported'));
   let array = fieldValue as any[];
 
   for (const [key, value] of Object.entries(rest)) {

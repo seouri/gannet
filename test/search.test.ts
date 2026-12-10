@@ -161,6 +161,10 @@ describe.each(PLANS)('Store search (%s plan)', (_plan, tuning) => {
     expect(ids('QuestionnaireResponse', 'questionnaire=http://example.com/Questionnaire/q')).toEqual(['q2']);
     add({ resourceType: 'QuestionnaireResponse', id: 'q3', status: 'completed', questionnaire: 'Questionnaire/qq' });
     expect(ids('QuestionnaireResponse', 'questionnaire=qq')).toEqual(['q3']); // a bare id still finds a relative canonical
+    expect(ids('QuestionnaireResponse', `questionnaire:Questionnaire=${urn}`)).toEqual(['q1']); // a type modifier on an absolute uri
+    expect(ids('QuestionnaireResponse', 'questionnaire:Questionnaire=http://example.com/Questionnaire/q')).toEqual(['q2']);
+    add({ resourceType: 'ConceptMap', id: 'cm1', status: 'active', sourceUri: 'urn:oid:1.2.3' });
+    expect(ids('ConceptMap', 'source-uri=urn:oid:1.2.3')).toEqual(['cm1']); // a reference to a uri, not a canonical
   });
 
   it(':missing=true/false', () => {

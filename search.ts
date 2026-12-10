@@ -328,11 +328,12 @@ function valueSql(type: string, p: SearchParameter, op: string, v: string, i: st
   switch (p.type) {
     case 'token': case 'reference': {
       if (p.type === 'reference' && op !== Operator.IDENTIFIER) {
-        if (v.includes('/')) return [`${i}.val = ?`, [v]];
+        // Type/<id>, or an absolute uri (http://..., urn:uuid:..., urn:oid:...: an id has no colon), as written.
+        if (v.includes('/') || v.includes(':')) return [`${i}.val = ?`, [v]];
         // A bare id: Type/<id>, or with several target types any reference ending in /<id> (case-sensitive: LIKE folds ASCII case;
         // substr counts characters, as the spread does).
-        const [sql, args]: [string, Arg[]] = (p.target?.length ?? 0) === 1 ? [`${i}.val = ?`, [`${p.target![0]}/${v}`]] : [`substr(${i}.val, ?) = ?`, [-([...v].length + 1), `/${v}`]];
-        return canonical(type, p) ? [`(${i}.val = ? or ${sql})`, [v, ...args]] : [sql, args]; // a canonical (urn:uuid:..., urn:oid:...) also as written
+        if ((p.target?.length ?? 0) === 1) return [`${i}.val = ?`, [`${p.target![0]}/${v}`]];
+        return [`substr(${i}.val, ?) = ?`, [-([...v].length + 1), `/${v}`]];
       }
       // Substring of the distinct texts of this (type, code), then their rows by index.
       if (op === Operator.TEXT) return [`${i}.sys = ? and ${i}.val in (select x.val from idx_text x where x.type = ? and x.code = ? and x.val like ? escape '\\')`, [TEXT, type, p.code, `%${likeEscape(v.toLowerCase())}%`]];
@@ -684,6 +685,7 @@ function normalize(type: string, query: [string, string][]): [string, string][] 
     const target = m[2];
     if (!p.target?.includes(target as never)) throw badRequest(`${target} is not a target of ${type}.${m[1]}`);
     return [m[1], splitSearchOnComma(v).map((x) => {
+      if (x.includes(':')) return x; // an absolute uri (a canonical url, urn:uuid:...) names no type to check
       if (!x.includes('/')) return `${target}/${x}`;
       if (!x.startsWith(`${target}/`)) throw badRequest(`${k}=${x}: not a ${target} reference`);
       return x;

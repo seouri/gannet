@@ -129,4 +129,37 @@ describe('$graphql resolvers (store-only)', () => {
   it('the standard introspection query (depth 15) is not refused for depth', () => {
     expect(run(getIntrospectionQuery(), undefined, true).status).toBe(200);
   });
+
+  it('more than one __schema or __type field is 400 (each copy serializes the whole schema)', () => {
+    const r = run('{ a: __schema { types { name } } b: __schema { types { name } } }', undefined, true);
+    expect(r).toMatchObject({ status: 400, json: { issue: [{ details: { text: 'At most one __schema or __type field per request' } }] } });
+    expect(run('{ __schema { types { name } } __typename }', undefined, true).status).toBe(200);
+  });
+
+  it('a fragment used many times counts its depth once per use, not more each time', () => {
+    const aliases = Array.from({ length: 12 }, (_, i) => `a${i}: Patient(id: "p1") { ...F }`).join(' ');
+    expect(run(`{ ${aliases} } fragment F on Patient { name { family } }`).status).toBe(200);
+  });
+
+  it('each row of a search costs at least 1: 1000 searches of 1000 rows is too complex', () => {
+    const r = run('{ PatientList(_count: 1000) { ObservationList(_reference: subject, _count: 1000) { id } } }');
+    expect(r).toMatchObject({ status: 400, json: { issue: [{ details: { text: 'Query too complex' } }] } });
+    expect(run('{ PatientList(_count: 10) { ObservationList(_reference: subject, _count: 100) { id } } }').status).toBe(200);
+  });
+
+  it('a read by an id that is no R4 id (_history, $expand) is not found and reaches no route', () => {
+    for (const id of ['_history', '$expand']) {
+      const r = run(`{ Patient(id: "${id}") { id } }`);
+      expect(r.json, id).toMatchObject({ data: { Patient: null }, errors: [{ message: 'Not found' }] });
+      expect(r.calls, id).toEqual([]);
+    }
+  });
+
+  it('list arguments: a negative _offset or _count and a fhirpath regex are field errors', () => {
+    const msg = (q: string) => run(`{ Patient(id: "p1") { name(${q}) { family } } }`).json.errors?.[0]?.message;
+    expect(msg('_offset: -1')).toBe('_offset and _count must not be negative');
+    expect(msg('_count: -1')).toBe('_offset and _count must not be negative');
+    expect(msg(`fhirpath: "family.matches('^(a+)+$')"`)).toBe('fhirpath: matches() and replaceMatches() are not supported');
+    expect(run(`{ Patient(id: "p1") { name(fhirpath: "family = 'One'") { family } } }`).json.data.Patient.name).toEqual([{ family: 'One' }]);
+  });
 });

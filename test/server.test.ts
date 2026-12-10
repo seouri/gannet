@@ -627,6 +627,9 @@ describe('store server: Medplum-compatible routes', () => {
     const v = patched.json.meta.versionId;
     expect((await call('PATCH', `Patient/${p.id}`, fp('unsupported'))).json.meta.versionId).toBe(v); // unknown operations are ignored
     expect((await call('PATCH', `Patient/${p.id}`, { resourceType: 'Parameters' })).json.meta.versionId).toBe(v);
+    // a regex in FHIRPath from a request runs unchecked in @medplum/core: refused (one catastrophic pattern blocks the server)
+    const redos = { resourceType: 'Parameters', parameter: [{ name: 'operation', part: [{ name: 'type', valueCode: 'delete' }, { name: 'path', valueString: `Patient.name.where(family.matches('^(a+)+$'))` }] }] };
+    expect((await call('PATCH', `Patient/${p.id}`, redos)).json.issue[0].details.text).toBe('FHIRPath Patch: matches() and replaceMatches() are not supported');
     const pretty = await call('GET', `Patient/${p.id}?_pretty=true`);
     expect(pretty.text).toBe(JSON.stringify(pretty.json, undefined, 2));
     const minimal = await call('GET', `Patient/${p.id}`, undefined, { prefer: 'return=minimal' });
