@@ -46,3 +46,9 @@ Ideas that span files:
   - Source files may import only Node built-ins, the declared dependencies and each other.
   - No file except `README.md` and `docs/` may name the application that uses the store.
 - **Commit messages** use a `type(scope): ...` prefix (`fix(store):`, `feat(store):`, `docs:`, `ci:`, `test:`).
+
+## Release
+
+1. `npm version <x.y.z> -m "release: %s"` commits the bump and tags `v<x.y.z>`. Then run `git push --follow-tags` and wait for CI to pass.
+2. `npm publish` (its `prepare` script builds `dist/`). Publishing is approved with the maintainer's passkey, not a one-time code: npm prints an npmjs.com URL, and the maintainer opens it and approves with the passkey. Don't pass `--otp`. npm waits for the approval only in an interactive terminal; without one (an agent's shell, `!` in Claude Code), it exits at once with `EOTP`. So ask the user to run `npm publish` in a terminal tab of their own and approve it there.
+3. Check with `npm view gannet version`, then create the GitHub release for the tag.
