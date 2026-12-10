@@ -1,0 +1,48 @@
+# AGENTS.md
+
+This file provides guidance to coding agents working with code in this repository.
+
+Gannet is a FHIR R4 store in one SQLite file (`node:sqlite`), served over local HTTP in Medplum's REST shape so a `MedplumClient` can use it. User docs: `README.md` and `docs/`.
+
+## Commands
+
+```sh
+npm run typecheck                                  # tsc, no emit (sources and tests)
+npm test                                           # vitest, every test/*.test.ts (~25 s)
+npx vitest run test/search.test.ts                 # one file
+npx vitest run test/search.test.ts -t "canonical"  # tests whose name matches
+npm run build                                      # tsc -> dist/ (what npm ships)
+node serve.ts --file /tmp/s.db --token-file /tmp/token   # run the server from source
+```
+
+- Node >= 26. Node runs the TypeScript sources directly, so imports name `.ts` files; the build rewrites them to `.js`.
+- There is no linter. CI (`.github/workflows/test.yml`) runs typecheck, test and `npm pack --dry-run`.
+- `test/terminology-memory.test.ts` and `test/graphql-memory.test.ts` are slow; they measure RSS.
+
+## Architecture
+
+Every module sits flat in the root. A request travels this way:
+
+- `serve.ts` (the CLI) calls `serveStore` in `server.ts`.
+- `server.ts` checks the bearer token, streams `Binary` bodies to files and routes everything else through `dispatch()`.
+- `dispatch()` calls `Store` in `store.ts`, which holds resources, history, binaries and transactions.
+- `search.ts` handles indexing and search for `Store`. `$graphql` (`graphql.ts`, `graphql-types.ts`) resolves every read and write as an internal `dispatch()` call, so it goes through the same checks as REST.
+- Terminology lives in `terminology.ts` (the CodeSystem concept index, built-in terminology seeding and the CodeSystem operations), `expand.ts` (`$expand`, ValueSet `$validate-code` and the SQL behind `:in`, `:not-in`, `:above` and `:below`) and `conceptmap.ts` (`$translate`). `server.ts` maps operation names to these in `OPERATIONS`.
+
+Ideas that span files:
+
+- **Synchronous on purpose.** SQLite calls block, and `dispatch()` never awaits. That keeps a batch or a conditional write inside `store.transaction()` from interleaving with another request. Nested `transaction()` calls become savepoints. Keep new request paths synchronous: only Binary streaming awaits.
+- **Search is SQL over index rows.** `writeIndex()` (in `search.ts`) evaluates each type's official SearchParameters (FHIRPath, through `@medplum/core`) into the `idx`, `comp`, `sortkeys` and `idx_text` tables, and every search is SQL over them. The comment at the top of `search.ts` describes the tables and the query plan. Bind every user value as a parameter; only parameter codes checked against the definitions are put into SQL text.
+- **Two levels of index change.** If you change the values `writeIndex` or `fold` write, bump `rows N` in the `deps` marker in the `Store` constructor. Existing files then reindex on open, in one transaction. If you change the table layout, bump `INDEX_VERSION`; old files then fail with `IndexFormatError` and must be rebuilt.
+- **One type set per process.** `definitions.ts` loads the R4 definitions into `@medplum/core`'s global index, trimmed to the store's `types`. Loading a different set in the same process throws.
+- **Built-in terminology is read-only.** It is seeded once, its rows are marked in the `builtin` table, and any write to it is 403.
+
+## Conventions
+
+- **Medplum parity is the baseline.** Behaviour and error texts copy Medplum 5.2.14; comments mark copied texts as "Medplum's text". Where the store deliberately differs (usually to follow R4), add a bullet to `docs/medplum-differences.md`. The project's rule: unsupported input is a 400 OperationOutcome naming what was refused, never a silently wrong answer.
+- **Ported code keeps its attribution.** Files ported from Medplum keep the SPDX copyright header and a "Ported from Medplum 5.2.14 …" line naming the source files.
+- **`shortcut:` comments are deliberate limits.** Each names its limit and when to upgrade it.
+- **`test/boundary.test.ts` enforces two rules:**
+  - Source files may import only Node built-ins, the declared dependencies and each other.
+  - No file except `README.md` and `docs/` may name the application that uses the store.
+- **Commit messages** use a `type(scope): ...` prefix (`fix(store):`, `feat(store):`, `docs:`, `ci:`, `test:`).
