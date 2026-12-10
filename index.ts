@@ -1,4 +1,4 @@
-// The package's public API; README "API" describes each.
+// The package's public API; docs/api.md describes each.
 export { serveStore, storeToken, JSON_LIMIT, DEFAULT_BINARY_LIMIT, type ServeOptions } from './server.ts';
 export { runStore, parseServeArgs } from './serve.ts';
 export { Store, StoreError, IndexFormatError } from './store.ts';

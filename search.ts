@@ -641,7 +641,7 @@ function sortKey(type: string, code: string, desc: boolean, i: number): SortKey 
   if (p?.type === 'date' || !p && (code === '_id' || code === '_lastUpdated')) return { expr: `s${i}.${desc ? 'hi' : 'lo'}`, desc, code };
   if (!p) throw badRequest(`Unknown search parameter: ${code}`); // Medplum's text
   if (p.type === 'composite' || p.type === 'special') throw badRequest(`Unsupported sort parameter type ${p.type}: ${code}`);
-  // shortcut: non-date sort keys are aggregated from index rows per candidate (fast sorts: dates, _id, _lastUpdated; see README Next phase);
+  // shortcut: non-date sort keys are aggregated from index rows per candidate (fast sorts: dates, _id, _lastUpdated; see docs/not-supported.md);
   // add them to sortkeys if a use sorts large results by them.
   const col = p.type === 'number' || p.type === 'quantity' ? 'lo' : 'val';
   return { expr: `coalesce((select ${desc ? 'max' : 'min'}(i.${col}) from idx i where i.rid = d.rid and i.code = ${lit(code)} and (i.sys is null or i.sys not in (${lit(TEXT)}, ${lit(WORD)}))), x'ff')`, desc };

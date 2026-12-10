@@ -534,7 +534,7 @@ function buildListPropertyFieldArg(
  * @param resourceType - The resource type to build fields for.
  * @param fields - The fields object to add fields to.
  */
-// Left out of reverse lookups (README, deliberate differences): `_compartment` and the R4 parameters whose target is every
+// Left out of reverse lookups (docs/medplum-differences.md): `_compartment` and the R4 parameters whose target is every
 // resource type (Provenance.target, List.item, Task.focus, ...) put every type pair in the schema, about 400 MiB on an all-types
 // store; such a lookup is a search by that parameter (`ProvenanceList(target: "Patient/1")`).
 const targetsEveryType = (code: string, target: readonly string[]): boolean => code === '_compartment' || target.length >= 145; // R4 lists all 145

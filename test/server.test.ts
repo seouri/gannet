@@ -339,7 +339,7 @@ describe('store server: Medplum-compatible routes', () => {
     expect(o.encounter.reference).toBe(`Encounter/${enc.id}`);
     expect(o.code).toEqual({ coding: [{ system: 'urn:oid:1.2.3.4', code: 'c' }], text: `see Encounter/${enc.id}` });
     expect(o.performer[0].reference).toBe(`Practitioner/${pr.id}`);
-    expect(o.meta.compartment).toBeUndefined(); // kept in storage only (README)
+    expect(o.meta.compartment).toBeUndefined(); // kept in storage only (docs/medplum-differences.md)
     expect((await call('GET', `Observation?_compartment=Patient/${pat.id}`)).json.entry).toHaveLength(1);
   });
 
