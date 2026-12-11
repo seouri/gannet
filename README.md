@@ -1,6 +1,6 @@
 # Gannet: a FHIR store on SQLite
 
-A FHIR R4 record store in one SQLite file (`node:sqlite`, WAL), with binaries as files beside it. Resources stay FHIR JSON, indexed by evaluating their type's official SearchParameters (FHIRPath, via `@medplum/core`); FHIR search is SQL over that index. One process owns the file and serves it over local HTTP in Medplum's REST shape, so a `MedplumClient` in another process can read and write it. Built for [GA](https://github.com/seouri/ga-server), a personal health record, and used there as its record store.
+A FHIR R4 record store in one SQLite file (`node:sqlite`, WAL), with binaries as files beside it. Resources are stored as FHIR JSON and indexed by evaluating their type's official SearchParameters (FHIRPath, via `@medplum/core`); FHIR search is SQL over that index. One process owns the file and serves it over local HTTP in the shape of Medplum's REST API, so a `MedplumClient` in another process can read and write it. It was built for [GA](https://github.com/seouri/ga-server), a personal health record app, which uses it as its record store.
 
 ```sh
 npm install gannet
@@ -24,14 +24,14 @@ Requires Node >= 26 (`node:sqlite`). Depends only on `@medplum/core`, `@medplum/
 
 ## Development
 
-`test/*.test.ts` (vitest) test the store alone, against temp files:
+The tests in `test/*.test.ts` (vitest) exercise the store on its own, using temporary files:
 
 ```sh
 npm install && npm run typecheck && npm test
 ```
 
-`npm run build` writes `dist/` (also run on install from git and before `npm publish`). `test/boundary.test.ts` keeps the store's imports to Node built-ins, the dependencies above and each other.
+`npm run build` writes `dist/`. It also runs when the package is installed from git and before `npm publish`. `test/boundary.test.ts` checks that the store's files import only Node built-ins, the dependencies above, and one another.
 
 ## License
 
-Apache-2.0. Uses Medplum's packages (Apache-2.0); the FHIR definitions they ship are HL7's (CC0).
+Apache-2.0. Gannet uses Medplum's packages (Apache-2.0); the FHIR definitions they include are published by HL7 (CC0).
