@@ -34,16 +34,18 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && npm run trim && tsc -p tsconfig.build.json && cp -r r4 dist/r4",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "trim": "node scripts/trim-definitions.ts",
+    "pretest": "npm run trim"
   },
   "dependencies": {
     "@medplum/core": "5.2.14",
     "@medplum/definitions": "5.2.14",
-    "graphql": "17.0.2",
-    "@medplum/fhirtypes": "5.2.14"
+    "@medplum/fhirtypes": "5.2.14",
+    "graphql": "17.0.2"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
