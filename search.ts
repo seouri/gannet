@@ -18,7 +18,8 @@
 //
 // Plan: each filter is an `exists` probe on a candidate rid; a positive filter can also produce its rid set. The search either
 // drives from the smallest set (counted up to searchTuning.driveMax) or, when every set is large and the first sort key is in sortkeys,
-// walks that sort index and stops after the page. The page's JSON is read last, by rid.
+// walks that sort index and stops after the page; an unsorted search (rid order) walks the type's rids (resources_t) the same way.
+// The page's JSON is read last, by rid.
 import {
   FhirFilterComparison, FhirFilterConnective, FhirFilterNegation, OperationOutcomeError, Operator, convertToSearchableDates,
   convertToSearchableNumbers, convertToSearchableQuantities, convertToSearchableReferences, convertToSearchableStrings,
@@ -37,8 +38,11 @@ export const SEARCH_SCHEMA = `
   create index if not exists idx_r on idx(rid, code, val, sys, lo, hi);
   create index if not exists idx_s on idx(type, code, sys, rid) where val is null and sys is not null; -- system| on a coding with no code (idx_v has the rest)
   create table if not exists comp(rid integer not null, type text not null, code text not null, grp integer not null, n integer not null, sys text, val, lo, hi);
-  create index if not exists comp_v on comp(type, code, n, val, rid);
-  create index if not exists comp_r on comp(rid, code, grp, n);
+  -- Covering: a composite's first component is found by value (comp_vc) and the others joined by repetition (comp_rc), each
+  -- reading its sys, val, lo and hi from the index (without them every match was two random table reads: 13 s at 1M rows).
+  drop index if exists comp_v; drop index if exists comp_r;
+  create index if not exists comp_vc on comp(type, code, n, val, sys, lo, hi, grp, rid);
+  create index if not exists comp_rc on comp(rid, code, grp, n, sys, val, lo, hi);
   create table if not exists idx_text(type text not null, code text not null, val text not null, primary key(type, code, val)) without rowid;
   create table if not exists sortkeys(rid integer not null, type text not null, code text not null, lo not null, hi not null, primary key(rid, code)) without rowid;
   create index if not exists sortkeys_lo on sortkeys(type, code, lo);
@@ -147,6 +151,13 @@ function convert(type: string, p: SearchParameter, v: TypedValue[]): Val[] {
 
 const paths = new Map<string, FhirPathAtom>();
 const path = (e: string): FhirPathAtom => paths.get(e) ?? paths.set(e, parseFhirPath(e)).get(e)!;
+// A search parameter's expression parsed for one type, once: @medplum/core's getParsedExpressionForResourceType parses on every
+// call, and every write evaluates each of its type's parameters (it was 44% of a create).
+const typedPaths = new Map<string, FhirPathAtom>();
+export const typedPath = (type: string, e: string): FhirPathAtom => {
+  const k = `${type}\0${e}`;
+  return typedPaths.get(k) ?? typedPaths.set(k, getParsedExpressionForResourceType(type, e)).get(k)!;
+};
 // R4's DocumentReference-relationship gives each component the other's expression (R5 swaps them back).
 const COMPONENT_FIX: Record<string, string[]> = { 'DocumentReference-relationship': ['target', 'code'] };
 
@@ -178,7 +189,7 @@ function rows(r: Resource): { rows: Row[]; comps: CompRow[] } {
     if (!p.expression || p.type === 'special' || p.code === '_id' || p.code === '_lastUpdated') continue;
     let v;
     // A composite's expression whole: the per-type parse drops the bare root of `Observation | Observation.component`.
-    try { v = evalFhirPathTyped(p.type === 'composite' ? path(p.expression) : getParsedExpressionForResourceType(type, p.expression), tv); } catch { continue; }
+    try { v = evalFhirPathTyped(p.type === 'composite' ? path(p.expression) : typedPath(type, p.expression), tv); } catch { continue; }
     if (!v.length) continue;
     const code = p.code;
     if (p.type === 'composite') {
@@ -363,7 +374,8 @@ function valueSql(type: string, p: SearchParameter, op: string, v: string, i: st
     case 'string': {
       const l = fold(v);
       if (op === Operator.EXACT) return [`${i}.val = ? and ${i}.sys = ?`, [l, v]];
-      if (op === Operator.CONTAINS) return [`${i}.val like ? escape '\\'`, [`%${likeEscape(l)}%`]];
+      // `val is not null`: a LIKE alone does not tell SQLite the partial index idx_v (val not null) applies, and it scans every row.
+      if (op === Operator.CONTAINS) return [`${i}.val is not null and ${i}.val like ? escape '\\'`, [`%${likeEscape(l)}%`]];
       return [`${i}.val >= ? and ${i}.val < ?`, [l, `${l}\u{10FFFF}`]]; // starts-with as an index range (UTF-8 order: U+10FFFF sorts last)
     }
     case 'uri': {
@@ -709,11 +721,10 @@ export function searchJson(prep: Prep, type: string | string[], query: [string, 
 // The driver of a search's filters, as SQL: distinct rids of each candidate set, counted up to the smallest so far (at most
 // driveMax); the smallest drives. References count last: in a one-patient store, subject/patient/_compartment match nearly
 // everything. Probes run smallest first, negations last.
-// sorted: the size picks between the driver and a sort-index walk; an unsorted search with one filter needs no count (its set drives).
-function plan(prep: Prep, conds: Cond[], sorted: boolean): { driver?: Cond; size: number; probesFor: (driven: boolean) => Cond[] } {
+// The size picks between the driver and a walk (of the sort index, or of rids when unsorted), so even a lone filter is counted.
+function plan(prep: Prep, conds: Cond[]): { driver?: Cond; size: number; probesFor: (driven: boolean) => Cond[] } {
   const sizes = new Map<Cond, number>();
   const { driveMax } = searchTuning;
-  if (conds.length === 1 && !sorted) return { driver: conds[0].set ? conds[0] : undefined, size: driveMax, probesFor: (driven) => (driven && conds[0].set ? [] : conds) };
   let cap = driveMax;
   // A one-value match lists each rid about once (index order; a name or address once per matching word, which only over-counts
   // its size for the driver choice); OR lists and texts (text and display) need distinct.
@@ -762,7 +773,7 @@ function searchRaw(prep: Prep, typeOrTypes: string | string[], query: [string, s
     return sortKey(type, s.code, !!s.descending, i);
   });
   keys.push({ expr: 'd.rid', desc: false });
-  const plans = conds.map((c) => plan(prep, c, !!keys[0].code));
+  const plans = conds.map((c) => plan(prep, c));
   // One type's matching rows `d`: its driver set (or every rid of the type) with its other filters as probes.
   const part = (i: number, cols: string): { sql: string; args: Arg[] } => {
     const { driver, probesFor } = plans[i];
@@ -835,6 +846,15 @@ function searchRaw(prep: Prep, typeOrTypes: string | string[], query: [string, s
     const edge = prep(`select ${keys[0].desc ? 'hi' : 'lo'} k from sortkeys where type = ? and code = ? order by k${keys[0].desc ? ' desc' : ''} limit 1 offset ${budget - 1}`)
       .get(type, keys[0].code) as { k: Arg } | undefined;
     if (!edge || (got.length > count && before(got[got.length - 1].k0, edge.k, keys[0].desc))) found = got;
+  } else if (!union && keys.length === 1 && size >= driveMax) {
+    // Unsorted (rid order) with no small filter: walk the type's first rids in order (resources_t), each filter a probe, and
+    // keep the result if it fills the page; else the driver. A dense match stops after the page instead of deduplicating and
+    // sorting every match (patient + category + date, _count=1000: 17 s at 1M rows).
+    const budget = walkPerRow * (count + 1 + offset), probes = probesFor(false);
+    const got = prep(`select d.rid k0 from (select rid from resources where type = ?${cursor ? ' and rid > ?' : ''} order by rid limit ${budget}) d
+      where 1${probes.map((c) => ` and ${c.sql}`).join('')} order by d.rid limit ? offset ?`)
+      .all(type, ...(cursor ? [cursor[0]] : []), ...probes.flatMap((c) => c.args), count + 1, offset) as Record<string, Arg>[];
+    if (got.length > count) found = got;
   }
   found ??= run(false);
   const more = found.length > count;

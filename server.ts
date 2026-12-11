@@ -108,6 +108,9 @@ export async function serveStore(opts: ServeOptions): Promise<Server> {
       send(res, status, JSON.stringify(e instanceof StoreError ? e.outcome : outcome(status === 404 ? 'not-found' : status === 500 ? 'exception' : 'invalid', text)));
     });
   });
+  // Requests run one at a time, so a long one blocks the event loop; Node's 5 s keep-alive timeout then fires on another
+  // client's idle connection and resets the request it sent meanwhile (ECONNRESET). Idle connections live as long as a request may.
+  server.keepAliveTimeout = server.headersTimeout = server.requestTimeout;
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(opts.port, opts.host ?? '127.0.0.1', resolve); });
   // Only the process that got the port touches the token file and the database: a second server on the same port fails above first.
   try {
@@ -530,8 +533,10 @@ function everything(store: Store, pid: string, r: Req): Answer {
   if (only?.some((t) => !TYPE.test(t))) throw new HttpError(400, `Invalid _type: ${r.query.get('_type')}`);
   const types = only ? [...new Set([...only, 'Patient'])] : COMPARTMENT_TYPES;
   const P = `Patient/${pid}`;
-  const rows = store.db.prepare(`select r.type, r.id, r.json from idx i join resources r on r.rid = i.rid join sortkeys s on s.rid = i.rid and s.code = '_lastUpdated'
-    where i.type in (${types.map(() => '?').join(', ')}) and i.code = '_compartment' and i.val = ?${from ? ' and s.lo >= ?' : ''} order by s.lo, i.rid limit ? offset ?`)
+  // The page's rids first, sorted without their JSON (sorting every record's JSON took 22 s at 1M records), then their JSON.
+  const rows = store.db.prepare(`select r.type, r.id, r.json from (select i.rid, s.lo from idx i join sortkeys s on s.rid = i.rid and s.code = '_lastUpdated'
+    where i.type in (${types.map(() => '?').join(', ')}) and i.code = '_compartment' and i.val = ?${from ? ' and s.lo >= ?' : ''} order by s.lo, i.rid limit ? offset ?) p
+    join resources r on r.rid = p.rid order by p.lo, p.rid`)
     .all(...types, P, ...(from ? [from] : []), count + 1, offset) as { type: string; id: string; json: string }[];
   const all = rows.slice(0, count).map((x) => JSON.parse(x.json) as Resource);
   const page = all.filter((x) => {

@@ -50,6 +50,11 @@ describe('store server', () => {
     expect((await fetch(`${base}fhir/R4/Patient`)).status).toBe(401);
   });
 
+  it('idle keep-alive connections outlive a long request (a 5 s default reset other clients during one: ECONNRESET)', () => {
+    expect(server.keepAliveTimeout).toBe(server.requestTimeout);
+    expect(server.keepAliveTimeout).toBeGreaterThanOrEqual(300_000);
+  });
+
   it('creates the token on first serve: 32 random bytes base64url, 0600 in a 0700 dir, kept on restart', async () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(statSync(join(dir, 'store', 'token')).mode & 0o777).toBe(0o600);

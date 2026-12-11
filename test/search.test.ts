@@ -297,6 +297,22 @@ describe.each(PLANS)('Store search (%s plan)', (_plan, tuning) => {
     expect(ids('Observation', 'status=final&_sort=-date,_id&_count=100').slice(0, 4)).toEqual(['f05', 'f10', 'f02', 'f08']);
   });
 
+  it('unsorted filtered paging returns every match once, in id order, when the rid walk fills a page and when it falls back', () => {
+    for (let i = 0; i < 12; i++) obs(`u${String(i).padStart(2, '0')}`, { status: i % 3 ? 'final' : 'amended' });
+    Object.assign(searchTuning, { driveMax: 0, walkPerRow: 1 }); // the walk reads count+1+offset rids: dense pages fill, sparse ones fall back
+    for (const [q, n] of [['status=final&_count=2', 8], ['status=amended&_count=1', 4], ['status=amended&_count=2&_offset=1', 3]] as const) {
+      const got: string[] = [];
+      let b = run('Observation', q);
+      for (let pages = 0; pages < 20 && b; pages++) {
+        got.push(...(b.entry ?? []).map((e) => e.resource!.id!));
+        const next = b.link?.find((l) => l.relation === 'next')?.url;
+        b = next ? store.search('Observation', [...new URL(next).searchParams], BASE) : undefined!;
+      }
+      expect(got).toHaveLength(n);
+      expect(got).toEqual([...new Set(got)].sort());
+    }
+  });
+
   it('_elements keeps required fields and adds the SUBSETTED tag; next links carry it as _fields', () => {
     obs('e1', { valueQuantity: { value: 1, unit: 'mg', system: UCUM, code: 'mg' }, code: { text: 'A' } });
     obs('e2');
