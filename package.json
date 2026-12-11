@@ -34,7 +34,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "rm -rf dist && npm run trim && tsc -p tsconfig.build.json && cp -r r4 dist/r4",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/trim-definitions.ts dist/r4",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "prepare": "npm run build",

@@ -1,8 +1,8 @@
 // Writes trimmed copies of @medplum/definitions' base StructureDefinitions (profiles-types.json, profiles-resources.json) for
-// loadDefinitions (definitions.ts): parsing the full 35 MB at every start costs about 80 MiB of startup peak.
+// loadDefinitions (definitions.ts): parsing the full 35 MB at every start costs about 120 MiB more RSS at startup.
 // Kept: every field @medplum/core reads (test/trim-definitions.test.ts compares its type schemas), description and element
 // definition included (GraphQL descriptions). Dropped: what no part of the store reads (narrative, differential, mappings, ...).
-// Run by `npm run build` and before tests: `node scripts/trim-definitions.ts [outDir]` (default r4).
+// Run by `npm run build` (into dist/r4) and before tests (into r4/): `node scripts/trim-definitions.ts [outDir]` (default r4).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

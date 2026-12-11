@@ -12,10 +12,12 @@ vi.mock('node:fs', async (orig) => {
 });
 
 describe('loadDefinitions files', () => {
-  it('reads the trimmed StructureDefinitions, never the full 35 MB file', async () => {
+  it('reads the trimmed StructureDefinitions, never the full files', async () => {
     const { loadDefinitions } = await import('../definitions.ts');
     loadDefinitions(['Patient']);
-    expect(read.some((p) => p.endsWith('/r4/profiles-resources.json') && !p.includes('@medplum/definitions'))).toBe(true);
-    expect(read.filter((p) => p.includes('@medplum/definitions') && p.endsWith('profiles-resources.json'))).toEqual([]);
+    for (const f of ['profiles-types.json', 'profiles-resources.json']) {
+      expect(read.some((p) => p.endsWith(`/r4/${f}`) && !p.includes('@medplum/definitions')), f).toBe(true);
+      expect(read.filter((p) => p.includes('@medplum/definitions') && p.endsWith(f))).toEqual([]);
+    }
   });
 });

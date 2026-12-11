@@ -1,7 +1,8 @@
 // The built-in terminology seed's memory: serve.ts with every type, in a child process as it runs in production, seeds a fresh
 // file; the child prints its own peak RSS (process.resourceUsage().maxRSS, KiB on Linux and macOS) on exit. A second start on
-// the seeded file (no reseed) gives the floor without the seed. The seed's increment over that floor is bounded (an all-types
-// store's absolute floor is set by the full R4 definitions, not by the seed).
+// the seeded file (no reseed) gives the floor without the seed, printed for comparison. The bound is on the seeding start's
+// absolute peak, what a server must have room for: the increment over the floor grew when the trimmed definitions lowered
+// the floor (macOS: peak 366-400 MiB on 0.3.0, 274-275 with trimmed definitions; Linux 278-314 and 249-251).
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -11,7 +12,7 @@ import { expect, test } from 'vitest';
 
 const SERVE = new URL('../serve.ts', import.meta.url).pathname;
 const HOOK = `data:text/javascript,process.on('exit',()=>console.log('maxRSS '+process.resourceUsage().maxRSS))`;
-const SEED_INCREMENT_MIB = 128;
+const SEED_PEAK_MIB = 300;
 
 const freePort = () => new Promise<number>((resolve) => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as { port: number }; s.close(() => resolve(port)); });
@@ -37,7 +38,7 @@ async function run(file: string): Promise<{ peakMiB: number; healthyMs: number }
   return { peakMiB: Math.round(kib / 1024), healthyMs };
 }
 
-test('seeding the built-in terminology adds at most 128 MiB of peak RSS', async () => {
+test('seeding the built-in terminology peaks at most 300 MiB RSS (every type)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'store-term-mem-'));
   try {
     const file = join(dir, 'store.db');
@@ -45,6 +46,6 @@ test('seeding the built-in terminology adds at most 128 MiB of peak RSS', async 
     const reopened = await run(file);
     console.log(`terminology seed: peak RSS ${seeded.peakMiB} MiB (reopen without seed ${reopened.peakMiB} MiB, increment ${seeded.peakMiB - reopened.peakMiB} MiB), healthy after ${seeded.healthyMs} ms`
       + ` (reopen ${reopened.healthyMs} ms), file ${(statSync(file).size / 2 ** 20).toFixed(1)} MiB, ${process.platform}`);
-    expect(seeded.peakMiB - reopened.peakMiB).toBeLessThanOrEqual(SEED_INCREMENT_MIB);
+    expect(seeded.peakMiB).toBeLessThanOrEqual(SEED_PEAK_MIB);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 300_000);

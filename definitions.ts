@@ -1,7 +1,7 @@
 // FHIR R4 definitions for the store: StructureDefinitions and SearchParameters indexed into @medplum/core's global index,
 // trimmed to the resource types the store is opened with (default: every R4 resource type) and the datatypes they reference.
 // A smaller type set uses less memory. The StructureDefinitions come from r4/ next to this module: trimmed copies of
-// @medplum/definitions' files written at build time (scripts/trim-definitions.ts; the full ones cost about 80 MiB more at startup).
+// @medplum/definitions' files written at build time (scripts/trim-definitions.ts; the full ones cost about 120 MiB more RSS at startup).
 import { indexSearchParameterBundle, indexStructureDefinitionBundle } from '@medplum/core';
 import { readFileSync } from 'node:fs';
 import type { Bundle, SearchParameter, StructureDefinition } from '@medplum/fhirtypes';
@@ -10,6 +10,12 @@ import type { Bundle, SearchParameter, StructureDefinition } from '@medplum/fhir
 const FHIR_R4 = new URL('../fhir/r4/', import.meta.resolve('@medplum/definitions'));
 const TRIMMED = new URL('./r4/', import.meta.url);
 const readJson = (f: string, dir = FHIR_R4) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+const readTrimmed = (f: string) => {
+  try { return readJson(f, TRIMMED); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`trimmed FHIR definitions missing (${f} in ${TRIMMED.pathname}): run npm run trim`, { cause: e });
+    throw e;
+  }
+};
 
 // Patient CompartmentDefinition: type -> the search params that put a resource in a patient's compartment.
 export const PATIENT_COMPARTMENT_PARAMS: Readonly<Record<string, string[]>> = Object.fromEntries(
@@ -34,7 +40,7 @@ export function loadDefinitions(types?: readonly string[]): void {
   const base = new Map<string, StructureDefinition>();
   const all: string[] = [];
   for (const f of ['profiles-types.json', 'profiles-resources.json']) {
-    for (const e of (readJson(f, TRIMMED) as Bundle<StructureDefinition>).entry ?? []) {
+    for (const e of (readTrimmed(f) as Bundle<StructureDefinition>).entry ?? []) {
       const sd = e.resource;
       if (sd?.resourceType === 'StructureDefinition' && sd.url === `http://hl7.org/fhir/StructureDefinition/${sd.type}`) {
         base.set(sd.type, sd);
