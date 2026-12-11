@@ -26,5 +26,10 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      # The runner puts Git's Unix tools (rm, sh) on PATH; a plain Windows machine has no rm. Leave them out.
+      - run: echo "PATH=$(($env:Path -split ';' | Where-Object { $_ -notmatch 'Git\\(usr\\)?bin|msys|cygwin' }) -join ';')" >> $env:GITHUB_ENV
+        shell: pwsh
+      - run: where.exe rm; if ($LASTEXITCODE -eq 0) { exit 1 } else { exit 0 }
+        shell: pwsh
       - run: npm ci
       - run: node -e "require('node:fs').statSync('dist/r4/profiles-resources.json')"
