@@ -13,6 +13,6 @@ vi.mock('node:fs', async (orig) => {
 describe('loadDefinitions without the trimmed files', () => {
   it('names the command that writes them', async () => {
     const { loadDefinitions } = await import('../definitions.ts');
-    expect(() => loadDefinitions(['Patient'])).toThrow(/npm run trim/);
+    expect(() => loadDefinitions(['Patient'])).toThrow(/npm run trim.*npm run build/);
   });
 });

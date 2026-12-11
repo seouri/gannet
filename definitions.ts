@@ -12,7 +12,7 @@ const TRIMMED = new URL('./r4/', import.meta.url);
 const readJson = (f: string, dir = FHIR_R4) => JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
 const readTrimmed = (f: string) => {
   try { return readJson(f, TRIMMED); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`trimmed FHIR definitions missing (${f} in ${TRIMMED.pathname}): run npm run trim`, { cause: e });
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`trimmed FHIR definitions missing (${f} in ${TRIMMED.pathname}): run npm run trim (from source) or npm run build (dist/)`, { cause: e });
     throw e;
   }
 };
