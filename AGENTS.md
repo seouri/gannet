@@ -8,10 +8,11 @@ Gannet is a FHIR R4 store in one SQLite file (`node:sqlite`), served over local 
 
 ```sh
 npm run typecheck                                  # tsc, no emit (sources and tests)
-npm test                                           # vitest, every test/*.test.ts (~25 s)
+npm test                                           # vitest, every test/*.test.ts (~20 s)
 npx vitest run test/search.test.ts                 # one file
 npx vitest run test/search.test.ts -t "canonical"  # tests whose name matches
-npm run build                                      # tsc -> dist/ (what npm ships)
+npm run build                                      # tsc + trimmed definitions -> dist/ (what npm ships)
+npm run trim                                       # trimmed definitions -> r4/ (needed to run from source; pretest runs it)
 node serve.ts --file /tmp/s.db --token-file /tmp/token   # run the server from source
 ```
 
@@ -49,6 +50,7 @@ Ideas that span files:
 
 ## Release
 
-1. `npm version <x.y.z> -m "release: %s"` commits the bump and tags `v<x.y.z>`. Then run `git push --follow-tags` and wait for CI to pass.
+1. `npm version <x.y.z> -m "release: %s"` commits the bump and tags `v<x.y.z>`. Then run `git push --follow-tags` and wait for CI to pass. If CI fails, fix it, then move the tag to the fixed commit (`git tag -f -a v<x.y.z> -m "release: <x.y.z>" && git push -f origin v<x.y.z>`) before publishing: the tag must point at the commit npm ships.
 2. `npm publish` (its `prepare` script builds `dist/`). Publishing is approved with the maintainer's passkey, not a one-time code: npm prints an npmjs.com URL, and the maintainer opens it and approves with the passkey. Don't pass `--otp`. npm waits for the approval only in an interactive terminal; without one (an agent's shell, `!` in Claude Code), it exits at once with `EOTP`. So ask the user to run `npm publish` in a terminal tab of their own and approve it there.
-3. Check with `npm view gannet version`, then create the GitHub release for the tag. The registry answers the publish with 202 and can take a minute to show the new version; wait and check again rather than publishing a second time (that fails with 409 `Cannot publish over previously staged version`).
+3. Check with `npm view gannet version`. The registry answers the publish with 202 and can take a minute to show the new version; wait and check again rather than publishing a second time (that fails with 409 `Cannot publish over previously staged version`).
+4. Create the GitHub release: `gh release create v<x.y.z> --title v<x.y.z> --verify-tag --notes "..."`, with notes from `git log v<previous>..v<x.y.z>`. The release is not done until this step is: every version on npm (except pre-releases such as `0.0.0-stage`) has a tag and a GitHub release (`gh release list` against `npm view gannet versions`), and `npm view gannet@<x.y.z> gitHead` is the tag's commit (`git rev-parse v<x.y.z>^{commit}`).
