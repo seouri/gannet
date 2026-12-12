@@ -1,7 +1,7 @@
 {
   "name": "gannet",
   "version": "0.4.1",
-  "description": "Lightweight HL7 FHIR R4 server and record store on SQLite",
+  "description": "Embedded HL7 FHIR R4 server and record store in one SQLite file",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -31,7 +31,8 @@
     "dist",
     "README.md",
     "docs",
-    "LICENSE"
+    "LICENSE",
+    "SECURITY.md"
   ],
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/trim-definitions.ts dist/r4",

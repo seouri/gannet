@@ -23,7 +23,7 @@ Under `/fhir/R4/`:
 
 Search supports the common FHIR search features:
 
-- All parameter types and prefixes.
+- Every parameter type except special, and all prefixes.
 - The modifiers `:missing`, `:exact`, `:contains`, `:text`, `:not`, `:identifier` (`subject:identifier=sys|value`), `:of-type` (an Identifier's `typeSystem|typeCode|value`), a token's `:in` and `:not-in` (a ValueSet's url, or `ValueSet/<id>`) and `:above` and `:below` (`system|code`, by the CodeSystem's is-a hierarchy), a uri's `:above` and `:below` (by path segment), and reference type modifiers (`subject:Patient`).
 - Composite parameters (`code-value-quantity=http://loinc.org|2093-3$gt200`: one repetition's components, each by its own type).
 - Chains and reverse chains (`_has`), mixed and nested up to Medplum's limit of three links, through canonical references and `_compartment` too (a link with several target types names one, `subject:Patient.name`, as in Medplum).
