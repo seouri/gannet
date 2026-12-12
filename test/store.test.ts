@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Condition, Medication, Observation, Patient, Resource } from '@medplum/fhirtypes';
@@ -22,9 +22,19 @@ describe('Store core', () => {
     expect(store.db.prepare('pragma synchronous').get()).toEqual({ synchronous: 2 }); // FULL: no lost commits on power loss
   });
 
-  it('creates the database file and its -wal and -shm files readable by the owner only', () => {
+  it.skipIf(process.platform === 'win32')('creates the database file and its -wal and -shm files readable by the owner only', () => {
     store.create({ resourceType: 'Patient' });
     for (const f of ['store.db', 'store.db-wal', 'store.db-shm']) expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
+  });
+
+  it('opens :memory: and a temporary database (empty name) without creating a file; refuses a file: URI', () => {
+    const cwd = process.cwd();
+    try {
+      process.chdir(dir);
+      for (const f of [':memory:', '']) new Store(f, { terminology: [] }).close();
+      expect(() => new Store('file:x.db', { terminology: [] })).toThrow('not a file: URI');
+      expect(readdirSync(dir).filter((f) => !f.startsWith('store.db'))).toEqual([]);
+    } finally { process.chdir(cwd); }
   });
 
   it('create assigns a UUID id, meta.versionId and meta.lastUpdated (ignoring client ones)', () => {

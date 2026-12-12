@@ -21,4 +21,4 @@ npx gannet --file <path/to/store.db> --token-file <path/to/token> [--host 127.0.
 | `--max-binary-bytes` | 2 GiB | Largest Binary body accepted (streamed to disk). JSON bodies are capped at 16 MiB. |
 | `--types` | every R4 resource type (147) | Comma-separated resource types the store accepts; others are rejected with 400. A smaller set loads fewer definitions and uses less memory (about 10 MB less RSS for 76 types). |
 
-Gannet reads no environment variables. SIGTERM and SIGINT close the server and the database. A second server on the same port fails before it touches the token file or the database; only one process should open a given store file at a time (nothing enforces this).
+Gannet reads no environment variables. SIGTERM and SIGINT close the server and the database. A second server on the same port fails before it touches the token file or the database; only one process should run a store (the server or `Store`) on a given file at a time (nothing enforces this); a plain SQLite connection that runs no writes, such as a backup, is fine.

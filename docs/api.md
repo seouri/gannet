@@ -15,7 +15,7 @@ From `serve.ts`: `runStore(opts)` (starts the server, handles signals and logs a
 
 From `store.ts`, for in-process use (one `Store` per file, in the owning process only):
 
-- `new Store(file, { types?, terminology? })` (`terminology`: the built-in bundle files to seed, default `@medplum/definitions`' `TERMINOLOGY_BUNDLE_FILES`, `[]` for none; see [Terminology](terminology.md)); `close()`; `db` (the `DatabaseSync`).
+- `new Store(file, { types?, terminology? })` (a new `file` is created readable by its owner only, 0600, and SQLite gives its `-wal` and `-shm` files the same mode; `terminology`: the built-in bundle files to seed, default `@medplum/definitions`' `TERMINOLOGY_BUNDLE_FILES`, `[]` for none; see [Terminology](terminology.md)); `close()`; `db` (the `DatabaseSync`).
 - `create(resource, ifNoneExist?, id?)` (`id`: a pre-assigned id, such as the one a transaction assigns to a urn entry), `update(resource, ifMatch?)`, `delete(type, id, ifMatch?)`, `read(type, id)`, `readRow(type, id)`, `version(type, id, versionId)`, `history({ type?, id?, since?, count?, offset? })`, `find(type, query)`, `validate(resource)`.
 - `search(type, query, base)` / `searchJson(...)`: a searchset Bundle (object or JSON text); if `type` is an array, it runs a system-level search across those types.
 - `put(resource, { history? })`: imports a resource, keeping its given id, versionId and lastUpdated (for migrations).
