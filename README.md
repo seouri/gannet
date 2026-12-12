@@ -65,9 +65,15 @@ Performance, measured for version 0.3.0 with 1 million resources on an M1 MacBoo
 
 ## Your data
 
-- **Security.** The server listens on `127.0.0.1` by default, speaks plain HTTP and accepts one shared bearer token; only `GET /healthz` needs no token. It has no user accounts or TLS. Don't expose it to a network; if remote clients must reach it, put it behind a TLS proxy and treat the token as a password. Files the store creates (the database and its `-wal` and `-shm` files, the token and Binaries) are readable by your user only (0600); a database file that already exists keeps its permissions.
-- **Backups.** Stop the server (SIGTERM or SIGINT closes the database cleanly; an app that embeds it calls `close()`), then copy the store file and the `binary/` folder next to it. A copy made while the server runs may miss recent writes or be unreadable. After a crash, a `-wal` file is left beside the store file: copy it too, or start and stop the server once first. Every store in a directory shares that directory's `binary/` folder, so give each store its own directory.
-- **One process per file.** Open a store file from one process only. Nothing prevents a second process from opening it.
+- **Security.** The server listens on `127.0.0.1` by default, speaks plain HTTP and accepts one shared bearer token; only `GET /healthz` needs no token. It has no user accounts or TLS. Don't expose it to a network; if remote clients must reach it, put it behind a TLS proxy and treat the token as a password. Files the store creates (the database and its `-wal` and `-shm` files, the token and Binaries) are readable by your user only (0600); a database file that already exists keeps its permissions, so for a store created by version 0.4.1 or earlier, run `chmod 600 store.db*` once (the database and its `-wal` and `-shm` files; no restart needed).
+- **Backups.** While the server runs, take a snapshot with SQLite's `VACUUM INTO` from a second connection, then copy the `binary/` folder (after the snapshot, so every Binary written before it has its file; one deleted during the copy may be missing):
+
+  ```sh
+  (umask 077; node -e 'const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { readOnly: true }); db.exec("pragma busy_timeout=5000"); db.prepare("VACUUM INTO ?").run(process.argv[2]); db.close()' store.db backup.db)
+  ```
+
+  Or stop the server (SIGTERM or SIGINT closes the database cleanly; an app that embeds it calls `close()`) and copy the store file and `binary/`. Don't copy the file with `cp` while the server runs: the copy may miss recent writes or be unreadable. After a crash, a `-wal` file is left beside the store file: copy it too, or start and stop the server once first. Every store in a directory shares that directory's `binary/` folder, so give each store its own directory.
+- **One store per file.** Only one process should run a `Store` (or the server) on a store file; nothing prevents a second one. A plain SQLite connection that runs no writes, such as the backup above, is fine.
 - **Upgrades.** Gannet is pre-1.0: a minor version may change the API. An upgrade can make the first open slow in two ways:
   - When a version adds a SQL index, the first open builds it (about 2 minutes at 1 million resources).
   - When a version changes what the index holds, or upgrades `@medplum/core` or `@medplum/definitions`, the first open reindexes every resource in one transaction. Expect it to take longer than an index build (not yet measured at 1 million resources).
