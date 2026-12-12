@@ -4,17 +4,15 @@
 [![test](https://github.com/seouri/gannet/actions/workflows/test.yml/badge.svg)](https://github.com/seouri/gannet/actions/workflows/test.yml)
 [![license](https://img.shields.io/npm/l/gannet)](LICENSE)
 
-Gannet is an embedded FHIR R4 server and record store. It keeps all records in one SQLite file and serves them over local HTTP with Medplum's FHIR REST API (`/fhir/R4/…`), so an app can use the standard `MedplumClient` without running Postgres, Redis or a Medplum server. It needs Node >= 26 and has no native modules.
+Gannet is an embedded FHIR R4 server and record store. It keeps all records in one SQLite file and serves them over local HTTP with the standard FHIR R4 REST API (base URL `http://127.0.0.1:8120/fhir/R4/`), so any FHIR client that speaks JSON and sends a bearer token can use it, with no database server to run. It needs Node >= 26 and has no native modules.
 
 Use it when one app needs a local FHIR store: a personal health record, a desktop or single-user app, tests, or a prototype that will later move to a full FHIR server.
 
-Look elsewhere (Medplum, HAPI FHIR) if you need:
+Look elsewhere (a full FHIR server) if you need:
 - more than one process writing to the same store;
 - per-user access control, OAuth or SMART on FHIR;
 - a server exposed directly to a network;
 - XML, FHIR versions other than R4, or profile validation.
-
-Gannet is an independent project, not affiliated with Medplum. It follows Medplum 5.2.14's behavior and error messages, and its search index is computed with `@medplum/core`'s FHIRPath and definitions, so it pins Medplum's packages to 5.2.14.
 
 ## Quick start
 
@@ -33,18 +31,7 @@ curl -X POST http://127.0.0.1:8120/fhir/R4/Patient \
 curl "http://127.0.0.1:8120/fhir/R4/Patient?name=jane" -H "Authorization: Bearer $TOKEN"
 ```
 
-From another Node process, in an ES module, after `npm install @medplum/core@5.2.14`:
-
-```js
-import { readFileSync } from 'node:fs';
-import { ClientStorage, MedplumClient, MemoryStorage } from '@medplum/core';
-
-const medplum = new MedplumClient({ baseUrl: 'http://127.0.0.1:8120/', storage: new ClientStorage(new MemoryStorage()) });
-medplum.setAccessToken(readFileSync('token', 'utf8').trim());
-
-const patient = await medplum.createResource({ resourceType: 'Patient', name: [{ family: 'Doe', given: ['Jane'] }] });
-const found = await medplum.searchResources('Patient', { name: 'jane' });
-```
+`MedplumClient` from `@medplum/core` (tested with 5.2.14) also works, because Gannet follows Medplum's choices where FHIR leaves them open (Gannet is independent of Medplum and not affiliated with it). Give it `baseUrl: 'http://127.0.0.1:8120/'` (without `fhir/R4/`) and `storage: new ClientStorage(new MemoryStorage())` (without it, Node 26 warns that `localStorage` is not available), then call `setAccessToken` with the token; see [Differences from Medplum](docs/medplum-differences.md).
 
 An app can also start the server itself (`serveStore`) or use the store in-process (`Store`); see [API](docs/api.md).
 
@@ -54,12 +41,12 @@ An app can also start the server itself (`serveStore`) or use the store in-proce
 - Search: every parameter type except special, with prefixes, modifiers, chains and `_has`, composites, `_include` and `_revinclude`, `_filter`, sorting and paging.
 - Batch and transaction bundles.
 - `Patient/$everything`, `$validate` and `$graphql`.
-- Terminology: `$lookup`, `$validate-code`, `$subsumes`, `$expand`, `$translate` and `$import`, plus `:in`, `:not-in`, `:above` and `:below` in search, with Medplum's built-in CodeSystems and ValueSets.
+- Terminology: `$lookup`, `$validate-code`, `$subsumes`, `$expand`, `$translate` and `$import`, plus `:in`, `:not-in`, `:above` and `:below` in search, with about 2,450 CodeSystems and ValueSets built in, nearly all from HL7.
 - Binary uploads and downloads streamed to files beside the database.
 - JSON only. Unsupported input gets a 400 OperationOutcome that names it, never a silently wrong answer; see [Not supported](docs/not-supported.md).
-- Checked against Medplum's behavior on its own tests and against the AEGIS Touchstone FHIR4-0-1-Basic suite (JSON), which it passes ([details](docs/not-supported.md)).
+- Tested with the AEGIS Touchstone FHIR4-0-1-Basic suite (JSON): in the last run, 833 of 1,056 tests passed ([details](docs/not-supported.md)).
 
-How it works: each resource is stored as FHIR JSON and indexed by evaluating its type's official SearchParameters (FHIRPath, through `@medplum/core`), and every search runs as SQL over that index. One process serves one store file, and database work runs one request at a time (Binary bodies stream alongside), so one long request delays the others.
+How it works: each resource is stored as FHIR JSON and indexed by evaluating its type's official SearchParameters (FHIRPath), and every search runs as SQL over that index. One process serves one store file, and database work runs one request at a time (Binary bodies stream alongside), so one long request delays the others.
 
 Performance, measured for version 0.3.0 with 1 million resources on an M1 MacBook Air: most searches take milliseconds, a sort by a parameter other than a date, `_id` or `_lastUpdated` takes 2–4 seconds ([why](docs/not-supported.md)), and single creates run at about 380 per second.
 
@@ -76,7 +63,7 @@ Performance, measured for version 0.3.0 with 1 million resources on an M1 MacBoo
 - **One store per file.** Only one process should run a `Store` (or the server) on a store file; nothing prevents a second one. A plain SQLite connection that runs no writes, such as the backup above, is fine.
 - **Upgrades.** Gannet is pre-1.0: a minor version may change the API. An upgrade can make the first open slow in two ways:
   - When a version adds a SQL index, the first open builds it (about 2 minutes at 1 million resources).
-  - When a version changes what the index holds, or upgrades `@medplum/core` or `@medplum/definitions`, the first open reindexes every resource in one transaction. Expect it to take longer than an index build (not yet measured at 1 million resources).
+  - When a version changes what the index holds, or updates the FHIRPath engine or FHIR definitions it uses, the first open reindexes every resource in one transaction. Expect it to take longer than an index build (not yet measured at 1 million resources).
 
   A change to the index's table layout is rarer: opening an old file then fails with `IndexFormatError`. Before such an upgrade, back up, export your records with the old version (each resource and its history, plus Binaries), then import them into a new file with the new version's `Store.put(resource, { history })` (it keeps ids, versionIds, lastUpdated and earlier versions; deletions are not carried over) and `putBinaryStream(contentType, data, id)`. Skip built-in terminology: the new file seeds its own. Release notes say when an upgrade reindexes, builds an index or needs a rebuild.
 
@@ -86,7 +73,7 @@ Performance, measured for version 0.3.0 with 1 million resources on an M1 MacBoo
 - [API](docs/api.md): the exported functions and `Store`
 - [HTTP surface](docs/http.md): routes, operations and search
 - [Terminology](docs/terminology.md): CodeSystems, ValueSets, ConceptMaps
-- [Deliberate differences from Medplum](docs/medplum-differences.md)
+- [Differences from Medplum](docs/medplum-differences.md): for apps that use `MedplumClient` or move between the two
 - [Not supported](docs/not-supported.md)
 - [Releases](https://github.com/seouri/gannet/releases): what changed in each version
 - [Security policy](SECURITY.md): how to report a vulnerability

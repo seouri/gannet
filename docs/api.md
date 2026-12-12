@@ -7,7 +7,7 @@ From `server.ts`:
 - `serveStore(opts: ServeOptions): Promise<http.Server>` with `ServeOptions = { file; host?; port; tokenFile; maxBinaryBytes?; types?; terminology?; graphqlIntrospection?; publicBase?; metaCompartment? }`. It starts listening, then opens the token file and the database. The server's `close` also closes the database.
   - `metaCompartment`: send `meta.compartment` in responses, as Medplum does, for an app that reads it. Off by default, since R4's `Meta` has no such element.
   - `publicBase`: the absolute URL, ending in `/`, at which clients reach the store behind a proxy or tunnel; used for links, `fullUrl`s and `Location`. By default it is built from the Host header.
-  - `graphqlIntrospection`: `$graphql` answers schema queries. Off by default, as in Medplum.
+  - `graphqlIntrospection`: `$graphql` answers schema queries. Off by default.
 - `storeToken(file): string`: the token file's contents (created as above if missing).
 - `JSON_LIMIT`, `DEFAULT_BINARY_LIMIT`.
 

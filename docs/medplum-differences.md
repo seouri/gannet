@@ -1,4 +1,4 @@
-# Deliberate differences from Medplum
+# Differences from Medplum
 
 - `$graphql` builds its schema from the store's own types (every type on a store with all types; GA's type list on ga-store): a field for a type the store does not hold is a 400 validation error, not Medplum's schema with every R4 type. The schema is kept per type list and built on the first request.
 - A `$graphql` mutation with several fields is not atomic: in a transaction entry, the writes of earlier fields are kept when a later field fails, because a field error still returns 200 (as in Medplum). Mutation fields cost 0 in the cost rule (as in Medplum), so a query of thousands of aliased creates passes it.
