@@ -70,6 +70,7 @@ export class Store {
   // terminology: the built-in terminology bundles to seed (terminology.ts; default Medplum's five, [] none).
   constructor(file: string, opts: { types?: readonly string[]; terminology?: readonly string[] } = {}) {
     loadDefinitions(opts.types);
+    closeSync(openSync(file, 'a', 0o600)); // a new file is private to its owner, like the token and binaries; SQLite gives -wal and -shm the same mode
     this.db = new DatabaseSync(file);
     this.binDir = join(dirname(file), 'binary');
     if (existsSync(this.binDir)) for (const f of readdirSync(this.binDir)) if (/^\..*\.tmp$/.test(f)) rmSync(join(this.binDir, f), { force: true }); // stale temps from a crash

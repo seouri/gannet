@@ -14,11 +14,11 @@ npx gannet --file <path/to/store.db> --token-file <path/to/token> [--host 127.0.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--file` | required | The SQLite file; created if missing. Binaries go to `binary/` next to it. |
+| `--file` | required | The SQLite file; created if missing, readable by its owner only (0600). Binaries go to `binary/` next to it. |
 | `--token-file` | required | Bearer token file. Created on first start (32 random bytes, base64url, 0600 in a 0700 directory); a file whose token is empty or too short is rejected. |
 | `--host` | `127.0.0.1` | Interface to listen on. |
 | `--port` | `8120` | Port (`0`: any free port). 8120 is an arbitrary default. |
 | `--max-binary-bytes` | 2 GiB | Largest Binary body accepted (streamed to disk). JSON bodies are capped at 16 MiB. |
 | `--types` | every R4 resource type (147) | Comma-separated resource types the store accepts; others are rejected with 400. A smaller set loads fewer definitions and uses less memory (about 10 MB less RSS for 76 types). |
 
-Gannet reads no environment variables. SIGTERM and SIGINT close the server and the database. A second server on the same port fails before it touches the token file or the database; only one process can have a given store file open at a time.
+Gannet reads no environment variables. SIGTERM and SIGINT close the server and the database. A second server on the same port fails before it touches the token file or the database; only one process should open a given store file at a time (nothing enforces this).
