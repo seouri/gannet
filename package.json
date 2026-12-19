@@ -1,6 +1,6 @@
 {
   "name": "gannet",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Embedded HL7 FHIR R4 server and record store in one SQLite file",
   "license": "Apache-2.0",
   "repository": {
