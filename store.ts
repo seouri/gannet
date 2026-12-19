@@ -161,7 +161,8 @@ export class Store {
 
   // Binaries are files under <db dir>/binary (0600 in a 0700 dir), written outside SQLite transactions (a rollback after a
   // put leaves an orphan file unless the caller deletes it, as the HTTP server does for a refused bundle; nothing sweeps them). The stream goes to a temp file, fsynced and renamed into place, then the
-  // row (content type, size) is inserted, so a row never points at a missing file; any failure removes both file names.
+  // row (content type, size) is inserted, so a row never points at a missing file. A failure removes the temp file and a new
+  // Binary's file; a replace that fails after its rename updates the row to the new bytes, so row and file still agree.
   // id: only the migration passes one (Medplum's Binary id, so attachment urls keep pointing at it).
   private binPath(id: string): string { return join(this.binDir, id); }
   // replace: new bytes for the existing Binary `id` (PUT Binary/<id>), renamed over its file.
@@ -170,19 +171,25 @@ export class Store {
     else if (!id || !this.openBinary(id)) throw new StoreError(404, [{ text: `Not found: Binary/${id}` }]);
     mkdirSync(this.binDir, { recursive: true, mode: 0o700 });
     const tmp = join(this.binDir, `.${randomUUID()}.tmp`), bid = id ?? randomUUID();
+    const upsert = (size: number) => this.prep('insert into binaries(id, contentType, size) values(?,?,?) on conflict(id) do update set contentType = excluded.contentType, size = excluded.size').run(bid, contentType, size);
+    let size = -1, renamed = false;
     try {
       await pipeline(data instanceof ReadableStream ? Readable.fromWeb(data as never) : Readable.from(data), createWriteStream(tmp, { mode: 0o600 }));
+      // Check again after the await: another request may have deleted this Binary (a replace would bring it back) or taken the id.
+      if (replace) { if (!this.openBinary(bid)) throw new StoreError(404, [{ text: `Not found: Binary/${bid}` }]); } else this.checkBinaryId(id);
       const fd = openSync(tmp, 'r');
       try { fsyncSync(fd); } finally { closeSync(fd); }
-      const size = statSync(tmp).size;
+      size = statSync(tmp).size;
       renameSync(tmp, this.binPath(bid));
+      renamed = true;
       const dfd = openSync(this.binDir, 'r'); // the rename itself survives a crash only once the directory is synced
       try { fsyncSync(dfd); } finally { closeSync(dfd); }
-      this.prep('insert into binaries(id, contentType, size) values(?,?,?) on conflict(id) do update set contentType = excluded.contentType, size = excluded.size').run(bid, contentType, size);
+      upsert(size);
       return { id: bid };
     } catch (e) {
       rmSync(tmp, { force: true });
-      if (!replace) rmSync(this.binPath(bid), { force: true }); // a failed replace keeps the file it may have renamed in
+      if (renamed && !replace) rmSync(this.binPath(bid), { force: true });
+      else if (renamed) try { upsert(size); } catch { /* keep the original error */ } // a failed replace keeps the new bytes: make the row describe them
       throw e;
     }
   }
@@ -196,7 +203,11 @@ export class Store {
 
   openBinary(id: string): { contentType: string; size: number; stream(): ReadableStream<Uint8Array> } | undefined {
     const row = this.prep('select contentType, size from binaries where id = ?').get(id) as { contentType: string; size: number } | undefined;
-    return row && { ...row, stream: () => Readable.toWeb(createReadStream(this.binPath(id))) as ReadableStream<Uint8Array> };
+    // size is the file's (the row's can be stale if a replace failed to update it, e.g. on a full disk), and stream() opens the
+    // file at once: called in the same tick as openBinary, it streams that many bytes even if a replace or delete then renames
+    // or removes the file.
+    const size = row && (statSync(this.binPath(id), { throwIfNoEntry: false })?.size ?? row.size); // no file: stream() throws, the row size only keeps this a plain lookup
+    return row && { contentType: row.contentType, size: size!, stream: () => Readable.toWeb(createReadStream('', { fd: openSync(this.binPath(id), 'r') })) as ReadableStream<Uint8Array> };
   }
 
   // Row first, then the file: a failed unlink leaves an orphan file, never a row without one.
